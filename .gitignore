@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+build/
+*.apk
+*.keystore
+*.jks
+.DS_Store
