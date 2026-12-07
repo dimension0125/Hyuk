@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyuk 터치 로봇</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 24px 16px; max-width: 520px; min-height: 100vh;
+  background: #10141b; color: #eef4fc; font: 17px system-ui, sans-serif; }
+h1 { font-size: 27px; margin: 0 0 8px; }
+p { margin: 0 0 16px; color: #c8d4e4; }
+form { display: grid; gap: 8px; margin-bottom: 16px; }
+.command { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+input, button { font: inherit; border-radius: 12px; border: 1px solid #536280; }
+input { min-width: 0; min-height: 46px; padding: 10px; background: #1a2230; color: inherit; }
+button { padding: 10px 14px; background: #dae9ff; color: #10141b; font-weight: 700; }
+.targets { display: grid; gap: 8px; }
+.target { min-height: 78px; border: 3px solid transparent; }
+.target[aria-pressed=true] { border-color: white; }
+[data-color=red] { background: #ff8888; }
+[data-color=blue] { background: #8bc2ff; }
+[data-color=green] { background: #83dfa6; }
+#status { min-height: 2.8em; margin-top: 14px; }
+</style>
+<main data-mode="__MODE__">
+  <h1>Hyuk 터치 로봇</h1>
+  <p id="mode">모의 실행</p>
+  <p><button id="home" type="button" hidden>원점 복귀</button></p>
+  <form id="command-form">
+    <label for="command">색상 명령</label>
+    <div class="command">
+      <input id="command" autocomplete="off" placeholder="파란색 버튼 눌러 줘" required>
+      <button id="send">보내기</button>
+    </div>
+  </form>
+  <div class="targets">
+    <button class="target" data-color="red" aria-pressed="false">빨강</button>
+    <button class="target" data-color="blue" aria-pressed="false">파랑</button>
+    <button class="target" data-color="green" aria-pressed="false">초록</button>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script>
+const labels = {red: "빨강", blue: "파랑", green: "초록"};
+const targets = [...document.querySelectorAll(".target")];
+const input = document.querySelector("#command");
+const send = document.querySelector("#send");
+const home = document.querySelector("#home");
+const status = document.querySelector("#status");
+const live = document.querySelector("main").dataset.mode === "live";
+if (live) {
+  document.querySelector("#mode").textContent = "실물 실행";
+  home.hidden = false;
+}
+let busy = false;
+let touched = null;
+
+function setBusy(value) {
+  busy = value;
+  send.disabled = value;
+  home.disabled = value;
+}
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+
+home.addEventListener("click", async () => {
+  if (busy || !window.confirm("레일과 벨트 주변을 비웠으면 원점 복귀를 시작할게.")) return;
+  setBusy(true);
+  status.textContent = "원점 복귀 중…";
+  try {
+    await post("/home", {});
+    status.textContent = "원점 복귀 완료";
+  } catch (error) {
+    status.textContent = error.message || "원점 복귀에 실패했어.";
+  } finally {
+    setBusy(false);
+  }
+});
+
+async function submit(color) {
+  if (busy) return;
+  setBusy(true);
+  touched = null;
+  for (const button of targets) {
+    button.setAttribute("aria-pressed", String(button.dataset.color === color));
+  }
+  status.textContent = labels[color] + " 명령 전송 중…";
+  try {
+    const result = await post("/tap", {target: color});
+    if (result.status === "pen_cycle_complete") {
+      status.textContent = touched === color ? labels[color] + " 터치 감지"
+        : touched ? labels[touched] + " 터치 감지 · 목표 " + labels[color]
+        : "펜 동작 완료 · 화면 입력 없음";
+    } else {
+      status.textContent = labels[color] + " 모의 실행 완료";
+    }
+  } catch (error) {
+    status.textContent = error.message || "맥 서버 연결을 확인해 줘.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+document.querySelector("#command-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const phrase = input.value;
+  const colors = [
+    ["red", /빨강|빨간|붉은|레드/],
+    ["blue", /파랑|파란|푸른|블루/],
+    ["green", /초록|녹색|그린/],
+  ].filter(([, pattern]) => pattern.test(phrase));
+  if (colors.length !== 1) {
+    status.textContent = "빨강, 파랑, 초록 중 색 하나를 입력해 줘.";
+    return;
+  }
+  input.blur();
+  submit(colors[0][0]);
+});
+for (const button of targets) {
+  button.addEventListener("click", () => {
+    if (live) {
+      if (busy) touched = button.dataset.color;
+    } else {
+      submit(button.dataset.color);
+    }
+  });
+}
+</script>
+</html>
