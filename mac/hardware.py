@@ -9,9 +9,16 @@ import time
 from . import corexy_control as control
 
 
+def report_pins(report):
+    match = re.search(r"\|Pn:([^|>]+)", report)
+    return frozenset(match[1]) if match else frozenset()
+
+
 class Robot:
-    def __init__(self, uno_port, pen_port):
+    def __init__(self, uno_port, pen_port, *, held_y_home=False, positioning_trial=False):
         self.ports = (uno_port, pen_port)
+        self.held_y_home = held_y_home or positioning_trial
+        self.positioning_trial = positioning_trial
         self.connections = None
         self.lock = Lock()
         self.home = None
@@ -34,14 +41,17 @@ class Robot:
     def report(self):
         return control.grbl_status(self.uno)
 
-    def position(self):
-        report = self.report()
+    def position(self, *, expected_pins=frozenset(), report=None):
+        if report is None:
+            report = self.report()
         match = re.search(r"\|MPos:([^|>]+)", report)
-        if not report.startswith("<Idle|") or "|Pn:" in report or not match:
+        if not report.startswith("<Idle|") or report_pins(report) != expected_pins or not match:
             raise control.ControllerError(report)
         return tuple(map(float, match[1].split(",")[:2]))
 
-    def require_home(self):
+    def require_home(self, *, positioning=False):
+        if self.held_y_home and not (positioning and self.positioning_trial):
+            raise ValueError("접점 원점 시험 모드에서는 조그와 버튼 터치를 사용할 수 없어.")
         if self.home is None:
             raise ValueError("먼저 원점 복귀가 필요해.")
 
@@ -62,14 +72,24 @@ class Robot:
         try:
             self.connect()
             report = self.report()
-            if not report.startswith(("<Idle|", "<Alarm|")) or "|Pn:" in report:
+            pins = report_pins(report)
+            allowed = (frozenset("X"), frozenset("Y")) if self.held_y_home else (frozenset(),)
+            if self.positioning_trial:
+                allowed += (frozenset("XY"),)
+            if not report.startswith(("<Idle|", "<Alarm|")) or pins not in allowed:
                 raise ValueError("원점 복귀를 시작할 수 없어. " + report)
+            search_axis = "X"
+            if self.held_y_home:
+                held_axis = "".join(sorted(pins))
+                search_axis = {"X": "Y", "Y": "X"}.get(held_axis)
+                self.check_held_y_firmware(held_axis)
             if not control.pen_status(self.pen).endswith("| READY"):
                 raise ValueError("펜 UP·DOWN 보정이 필요해.")
             control.pen_command(self.pen, "UP")
             self.uno.send("$H\n")
-            self.uno.read_until(lambda line: line == "ok", 180)
-            home = self.position()
+            self.wait_for_homing_response(search_axis)
+            final_pins = frozenset("XY") if self.held_y_home else frozenset()
+            home = self.position(expected_pins=final_pins)
             if self.home != home:
                 self.targets.clear()
             self.home = home
@@ -79,6 +99,45 @@ class Robot:
             raise
         finally:
             self.lock.release()
+
+    def wait_for_homing_response(self, search_axis):
+        reason = None
+        held_axis = "Y" if search_axis == "X" else "X"
+
+        def finished(line):
+            nonlocal reason
+            if line in ("[HYUK-HOME:HELD_RELEASED]", "[HYUK-HOME:Y_RELEASED]"):
+                reason = f"{search_axis}를 찾는 중 {held_axis} 접점 신호가 풀렸어."
+            elif line in ("[HYUK-HOME:SEARCH_LIMIT]", "[HYUK-HOME:X_SEARCH_LIMIT]"):
+                reason = f"{search_axis} 탐색 한도까지 {search_axis} 스위치가 눌리지 않았어."
+            return line == "ok"
+
+        try:
+            timeout = 660 if self.held_y_home and search_axis == "Y" else 180
+            self.uno.read_until(finished, timeout)
+        except control.ControllerError as error:
+            if reason and str(error) == "ALARM:9":
+                raise control.ControllerError(f"{error} · {reason}") from error
+            raise
+
+    def check_held_y_firmware(self, held_axis="Y"):
+        self.uno.send("$I\n")
+        seen_marker = False
+        supported = {"[HYUK:HELD-XY-V2]"}
+        if held_axis == "Y":
+            supported.add("[HYUK:HELD-Y-V1]")
+        if self.positioning_trial:
+            supported = {"[HYUK:HELD-XY-JOG-V7]"}
+
+        def build_report_finished(line):
+            nonlocal seen_marker
+            if line in supported:
+                seen_marker = True
+            return line == "ok"
+
+        self.uno.read_until(build_report_finished, 4)
+        if not seen_marker:
+            raise ValueError(f"UNO에 {held_axis} 접점 유지 모드를 지원하는 시험 펌웨어가 없어.")
 
     def admin(self, payload, colors):
         if payload.get("action") == "home":
@@ -90,11 +149,14 @@ class Robot:
                 if action == "status":
                     return {"uno": self.report(), "pen": control.pen_status(self.pen),
                             "home": self.home, "targets": self.targets.copy()}
-                self.require_home()
+                self.require_home(positioning=True)
                 if action == "jog":
                     axis, distance = payload["axis"], float(payload["mm"])
-                    if axis not in ("X", "Y") or not isfinite(distance) or not 0.1 <= abs(distance) <= 5:
-                        raise ValueError("X·Y 축에서 0.1~5mm씩만 조정할 수 있어.")
+                    max_distance = 10 if self.positioning_trial else 5
+                    if axis not in ("X", "Y") or not isfinite(distance) or not 0.1 <= abs(distance) <= max_distance:
+                        raise ValueError(f"X·Y 축에서 0.1~{max_distance}mm씩만 조정할 수 있어.")
+                    if self.positioning_trial:
+                        return self.positioning_jog(axis, distance)
                     before = self.position()
                     i = ("X", "Y").index(axis)
                     if not self.home[i] - 0.01 <= before[i] + distance <= 0:
@@ -113,6 +175,32 @@ class Robot:
             except (OSError, control.ControllerError):
                 self.abort()
                 raise
+
+    def positioning_jog(self, axis, distance):
+        report = self.report()
+        pins = report_pins(report)
+        if not pins <= frozenset("XY"):
+            raise ValueError("원점 스위치 외 다른 입력이 활성 상태야.")
+        before = self.position(expected_pins=pins, report=report)
+        index = "XY".index(axis)
+        if abs(distance) > 10:
+            raise ValueError("한 명령으로 최대 10mm까지 이동해.")
+        if pins:
+            inward = 1 if self.home[index] < 0 else -1
+            if distance * inward <= 0:
+                raise ValueError("접점 해제 중에는 원점에서 멀어지는 방향으로만 움직일 수 있어.")
+            offset = (before[index] + distance - self.home[index]) * inward
+            if offset > (10 if axis in pins else 12) + 0.001:
+                raise ValueError("접점 해제 중 원점에서 허용한 거리를 넘었어.")
+        control.pen_command(self.pen, "UP")
+        control.grbl_command(self.uno, f"$J=G91 G21 {axis}{distance:.3f} F30")
+        self.wait(("<Jog|",), 30)
+        report = self.report()
+        remaining = report_pins(report)
+        if not remaining <= pins:
+            raise control.ControllerError("이동 중 새 스위치 입력이 감지됐어.")
+        return {"position": self.position(expected_pins=remaining, report=report),
+                "switches": sorted(remaining), "previous": before}
 
     def abort(self):
         if self.connections:

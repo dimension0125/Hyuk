@@ -115,13 +115,18 @@ if __name__ == "__main__":
     parser.add_argument("--uno")
     parser.add_argument("--pen")
     parser.add_argument("--live-client")
+    parser.add_argument("--held-y-home", "--held-contact-home", action="store_true",
+                        help="Test homing with one switch already pressed; requires matching UNO firmware")
+    parser.add_argument("--positioning-trial", action="store_true",
+                        help="Enable guarded local jogs with the matching UNO firmware")
     args = parser.parse_args()
-    if args.uno or args.pen:
+    if args.uno or args.pen or args.held_y_home or args.positioning_trial:
         if not (args.uno and args.pen and args.live_client):
             parser.error("--uno, --pen and --live-client are required together")
         from .hardware import Robot
 
-        Handler.robot = Robot(args.uno, args.pen)
+        Handler.robot = Robot(args.uno, args.pen, held_y_home=args.held_y_home,
+                              positioning_trial=args.positioning_trial)
         Handler.live_origin = f"http://{args.host}:{args.port}"
         Handler.live_client = args.live_client
         admin = ThreadingHTTPServer(("127.0.0.1", 8766), Admin)

@@ -1,0 +1,372 @@
+diff --git a/grbl/config.h b/grbl/config.h
+index f48d958..1649c06 100644
+--- a/grbl/config.h
++++ b/grbl/config.h
+@@ -102,15 +102,10 @@
+ // on separate pin, but homed in one cycle. Also, it should be noted that the function of hard limits
+ // will not be affected by pin sharing.
+ // NOTE: Defaults are set for a traditional 3-axis CNC machine. Z-axis first to clear, followed by X & Y.
+-#define HOMING_CYCLE_0 (1<<Z_AXIS)                // REQUIRED: First move Z to clear workspace.
+-#define HOMING_CYCLE_1 ((1<<X_AXIS)|(1<<Y_AXIS))  // OPTIONAL: Then move X,Y at the same time.
+-// #define HOMING_CYCLE_2                         // OPTIONAL: Uncomment and add axes mask to enable
+-
+-// NOTE: The following are two examples to setup homing for 2-axis machines.
+-// #define HOMING_CYCLE_0 ((1<<X_AXIS)|(1<<Y_AXIS))  // NOT COMPATIBLE WITH COREXY: Homes both X-Y in one cycle. 
+-
+-// #define HOMING_CYCLE_0 (1<<X_AXIS)  // COREXY COMPATIBLE: First home X
+-// #define HOMING_CYCLE_1 (1<<Y_AXIS)  // COREXY COMPATIBLE: Then home Y
++// Hyuk contact-homing prototype: keep Y at contact while finding X.
++#define HOMING_CYCLE_0 (1<<Y_AXIS)
++#define HOMING_CYCLE_1 (1<<X_AXIS)
++#define HYUK_CONTACT_HOMING
+ 
+ // Number of homing cycles performed after when the machine initially jogs to limit switches.
+ // This help in preventing overshoot and should improve repeatability. This value should be one or
+@@ -186,7 +181,7 @@
+ // defined at (http://corexy.com/theory.html). Motors are assumed to positioned and wired exactly as
+ // described, if not, motions may move in strange directions. Grbl requires the CoreXY A and B motors
+ // have the same steps per mm internally.
+-// #define COREXY // Default disabled. Uncomment to enable.
++#define COREXY
+ 
+ // Inverts pin logic of the control command pins based on a mask. This essentially means you can use
+ // normally-closed switches on the specified pins, rather than the default normally-open switches.
+diff --git a/grbl/gcode.c b/grbl/gcode.c
+index 57e31e5..55a72f2 100644
+--- a/grbl/gcode.c
++++ b/grbl/gcode.c
+@@ -65,6 +65,11 @@ void gc_sync_position()
+ // coordinates, respectively.
+ uint8_t gc_execute_line(char *line)
+ {
++  #ifdef HYUK_CONTACT_HOMING
++    // Only guarded manual jogs are accepted in the first positioning build.
++    if (sys.hyuk_home_state == 0 || line[0] != '$' || line[1] != 'J' ||
++        line[2] != '=') { return STATUS_SYSTEM_GC_LOCK; }
++  #endif
+   /* -------------------------------------------------------------------------------------
+      STEP 1: Initialize parser block struct and copy current g-code state modes. The parser
+      updates these modes and commands as the block line is parser and will only be used and
+diff --git a/grbl/jog.c b/grbl/jog.c
+index 553af77..816553e 100644
+--- a/grbl/jog.c
++++ b/grbl/jog.c
+@@ -21,9 +21,62 @@
+ #include "grbl.h"
+ 
+ 
++#ifdef HYUK_CONTACT_HOMING
++static uint8_t hyuk_guard_jog(parser_block_t *block)
++{
++  // One command at a time. Read actual step position only while stopped.
++  if (sys.state != STATE_IDLE || plan_get_current_block()) { return STATUS_IDLE_ERROR; }
++  const uint8_t xy = bit(X_AXIS) | bit(Y_AXIS);
++  const uint8_t pins = limits_get_state();
++  if ((pins & ~xy) || (sys.hyuk_home_state == 2 && pins)) {
++    return STATUS_TRAVEL_EXCEEDED;
++  }
++  float position[N_AXIS];
++  system_convert_array_steps_to_mpos(position, sys_position);
++  const float *target = block->values.xyz;
++  const float dx = target[X_AXIS] - position[X_AXIS];
++  const float dy = target[Y_AXIS] - position[Y_AXIS];
++  const bool move_x = fabs(dx) > 0.0001f;
++  const bool move_y = fabs(dy) > 0.0001f;
++  if (move_x == move_y || fabs(target[Z_AXIS] - position[Z_AXIS]) > 0.0001f ||
++      system_check_travel_limits(block->values.xyz)) {
++    return STATUS_TRAVEL_EXCEEDED;
++  }
++  const uint8_t axis = move_x ? X_AXIS : Y_AXIS;
++  const float delta = move_x ? dx : dy;
++  const float scale = settings.steps_per_mm[axis];
++  if (!(scale > 0.0f) || !isfinite(scale) ||
++      lround(fabs(delta) * scale) < 1 || fabs(delta) > 2.001f ||
++      lround(fabs(delta) * scale) > 10) { return STATUS_TRAVEL_EXCEEDED; }
++  if (sys.hyuk_home_state == 1 && pins) {
++    const bool inward_positive = bit_istrue(settings.homing_dir_mask, bit(axis));
++    const float contact = inward_positive ? settings.max_travel[axis] : 0.0f;
++    if (!(pins & bit(axis)) || (delta > 0.0f) != inward_positive ||
++        fabs(delta) > 1.001f ||
++        fabs(target[axis] - contact) > min(4.0f, 20.0f / scale) + 0.001f) {
++      return STATUS_TRAVEL_EXCEEDED;
++    }
++  } else if (sys.hyuk_home_state == 1) {
++    // Arm hardware limit interrupts when both switches are clear.
++    sys.hyuk_home_state = 2;
++    limits_init();
++    if (limits_get_state()) {
++      sys.hyuk_home_state = 0;
++      return STATUS_TRAVEL_EXCEEDED;
++    }
++  }
++  block->values.f = min(block->values.f, 30.0f);
++  return STATUS_OK;
++}
++#endif
++
+ // Sets up valid jog motion received from g-code parser, checks for soft-limits, and executes the jog.
+ uint8_t jog_execute(plan_line_data_t *pl_data, parser_block_t *gc_block)
+ {
++  #ifdef HYUK_CONTACT_HOMING
++    uint8_t guard = hyuk_guard_jog(gc_block);
++    if (guard != STATUS_OK) { return guard; }
++  #endif
+   // Initialize planner data struct for jogging motions.
+   // NOTE: Spindle and coolant are allowed to fully function with overrides during a jog.
+   pl_data->feed_rate = gc_block->values.f;
+diff --git a/grbl/limits.c b/grbl/limits.c
+index 1348c14..6fa190e 100644
+--- a/grbl/limits.c
++++ b/grbl/limits.c
+@@ -48,7 +48,11 @@ void limits_init()
+     LIMIT_PORT |= (LIMIT_MASK);  // Enable internal pull-up resistors. Normal high operation.
+   #endif
+ 
+-  if (bit_istrue(settings.flags,BITFLAG_HARD_LIMIT_ENABLE)) {
++  if (bit_istrue(settings.flags,BITFLAG_HARD_LIMIT_ENABLE)
++  #ifdef HYUK_CONTACT_HOMING
++      || sys.hyuk_home_state == 2
++  #endif
++  ) {
+     LIMIT_PCMSK |= LIMIT_MASK; // Enable specific pins of the Pin Change Interrupt
+     PCICR |= (1 << LIMIT_INT); // Enable Pin Change Interrupt
+   } else {
+@@ -154,7 +158,11 @@ uint8_t limits_get_state()
+ // circumvent the processes for executing motions in normal operation.
+ // NOTE: Only the abort realtime command can interrupt this process.
+ // TODO: Move limit pin-specific calls to a general function for portability.
++#ifdef HYUK_CONTACT_HOMING
++void limits_go_home(uint8_t cycle_mask, uint8_t held)
++#else
+ void limits_go_home(uint8_t cycle_mask)
++#endif
+ {
+   if (sys.abort) { return; } // Block if system reset has been issued.
+ 
+@@ -168,7 +176,19 @@ void limits_go_home(uint8_t cycle_mask)
+   #endif
+ 
+   // Initialize variables used for homing computations.
+-  uint8_t n_cycle = (2*N_HOMING_LOCATE_CYCLE+1);
++  #ifdef HYUK_CONTACT_HOMING
++    const bool keep_contact = cycle_mask == held;
++    const uint8_t search_axis = cycle_mask == bit(X_AXIS) ? X_AXIS : Y_AXIS;
++    if (limits_get_state() != held) {
++      system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_APPROACH);
++      mc_reset();
++      protocol_execute_realtime();
++      return;
++    }
++    uint8_t n_cycle = 0;
++  #else
++    uint8_t n_cycle = (2*N_HOMING_LOCATE_CYCLE+1);
++  #endif
+   uint8_t step_pin[N_AXIS];
+   #ifdef ENABLE_DUAL_AXIS
+     uint8_t step_pin_dual;
+@@ -209,6 +229,17 @@ void limits_go_home(uint8_t cycle_mask)
+   float homing_rate = settings.homing_seek_rate;
+ 
+   uint8_t limit_state, axislock, n_active_axis;
++  #ifdef HYUK_CONTACT_HOMING
++  // Bound this bench trial in motor steps as well as commanded distance.
++  const float steps_per_mm = settings.steps_per_mm[search_axis];
++  if (search_axis == Y_AXIS) {
++    max_travel = min(max_travel, min(150.0f, 750.0f / steps_per_mm));
++  } else {
++    max_travel = min(max_travel, 20.0f / steps_per_mm);
++  }
++  homing_rate = min(homing_rate, 15.0f);
++  if (!keep_contact)
++  #endif
+   do {
+ 
+     system_convert_array_steps_to_mpos(target,sys_position);
+@@ -269,7 +300,19 @@ void limits_go_home(uint8_t cycle_mask)
+     do {
+       if (approach) {
+         // Check limit state. Lock out cycle axes when they change.
++        // On CoreXY both motor bits are shared. Only the axis being homed
++        // may stop the search, including when the previous switch is held.
+         limit_state = limits_get_state();
++        #ifdef HYUK_CONTACT_HOMING
++          if (!(limit_state & held)) {
++            system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_APPROACH);
++            mc_reset();
++            printPgmString(PSTR("[HYUK-HOME:HELD_RELEASED]\r\n"));
++            protocol_execute_realtime();
++            return;
++          }
++        #endif
++        limit_state &= cycle_mask;
+         for (idx=0; idx<N_AXIS; idx++) {
+           if (axislock & step_pin[idx]) {
+             if (limit_state & (1 << idx)) {
+@@ -330,6 +373,11 @@ void limits_go_home(uint8_t cycle_mask)
+         if (approach && (rt_exec & EXEC_CYCLE_STOP)) { system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_APPROACH); }
+         if (sys_rt_exec_alarm) {
+           mc_reset(); // Stop motors, if they are running.
++          #ifdef HYUK_CONTACT_HOMING
++            if (approach && (rt_exec & EXEC_CYCLE_STOP)) {
++              printPgmString(PSTR("[HYUK-HOME:SEARCH_LIMIT]\r\n"));
++            }
++          #endif
+           protocol_execute_realtime();
+           return;
+         } else {
+@@ -348,6 +396,15 @@ void limits_go_home(uint8_t cycle_mask)
+     st_reset(); // Immediately force kill steppers and reset step segment buffer.
+     delay_ms(settings.homing_debounce_delay); // Delay to allow transient dynamics to dissipate.
+ 
++    #ifdef HYUK_CONTACT_HOMING
++      if ((limits_get_state() & cycle_mask) != cycle_mask) {
++        system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_APPROACH);
++        mc_reset();
++        protocol_execute_realtime();
++        return;
++      }
++    #endif
++
+     // Reverse direction and reset homing rate for locate cycle(s).
+     approach = !approach;
+ 
+@@ -369,6 +426,13 @@ void limits_go_home(uint8_t cycle_mask)
+   // some initial clearance off the switches and should also help prevent them from falsely
+   // triggering when hard limits are enabled or when more than one axes shares a limit pin.
+   int32_t set_axis_position;
++  #ifdef HYUK_CONTACT_HOMING
++    // Keep Grbl machine coordinates and soft-limit conventions: a switch
++    // on the negative end references max_travel; a positive-end switch, 0.
++    const float final_clearance = 0.0f;
++  #else
++    const float final_clearance = settings.homing_pulloff;
++  #endif
+   // Set machine positions for homed limit switches. Don't update non-homed axes.
+   for (idx=0; idx<N_AXIS; idx++) {
+     // NOTE: settings.max_travel[] is stored as a negative value.
+@@ -377,9 +441,9 @@ void limits_go_home(uint8_t cycle_mask)
+         set_axis_position = 0;
+       #else
+         if ( bit_istrue(settings.homing_dir_mask,bit(idx)) ) {
+-          set_axis_position = lround((settings.max_travel[idx]+settings.homing_pulloff)*settings.steps_per_mm[idx]);
++          set_axis_position = lround((settings.max_travel[idx]+final_clearance)*settings.steps_per_mm[idx]);
+         } else {
+-          set_axis_position = lround(-settings.homing_pulloff*settings.steps_per_mm[idx]);
++          set_axis_position = lround(-final_clearance*settings.steps_per_mm[idx]);
+         }
+       #endif
+ 
+diff --git a/grbl/limits.h b/grbl/limits.h
+index 33fe095..3ba4f44 100644
+--- a/grbl/limits.h
++++ b/grbl/limits.h
+@@ -33,7 +33,11 @@ void limits_disable();
+ uint8_t limits_get_state();
+ 
+ // Perform one portion of the homing cycle based on the input settings.
++#ifdef HYUK_CONTACT_HOMING
++void limits_go_home(uint8_t cycle_mask, uint8_t held);
++#else
+ void limits_go_home(uint8_t cycle_mask);
++#endif
+ 
+ // Check for soft limit violations
+ void limits_soft_check(float *target);
+diff --git a/grbl/motion_control.c b/grbl/motion_control.c
+index 6e11e35..a7b54a9 100644
+--- a/grbl/motion_control.c
++++ b/grbl/motion_control.c
+@@ -205,6 +205,17 @@ void mc_dwell(float seconds)
+ // executing the homing cycle. This prevents incorrect buffered plans after homing.
+ void mc_homing_cycle(uint8_t cycle_mask)
+ {
++  #ifdef HYUK_CONTACT_HOMING
++  const uint8_t xy_switches = bit(X_AXIS) | bit(Y_AXIS);
++  const uint8_t held = limits_get_state();
++  sys.hyuk_home_state = 0;
++  if (cycle_mask || (held != bit(X_AXIS) && held != bit(Y_AXIS))) {
++    system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_APPROACH);
++    mc_reset();
++    protocol_execute_realtime();
++    return;
++  }
++  #endif
+   // Check and abort homing cycle, if hard limits are already enabled. Helps prevent problems
+   // with machines with limits wired on both ends of travel to one limit pin.
+   // TODO: Move the pin-specific LIMIT_PIN call to limits.c as a function.
+@@ -221,6 +232,10 @@ void mc_homing_cycle(uint8_t cycle_mask)
+   // -------------------------------------------------------------------------------------
+   // Perform homing routine. NOTE: Special motion case. Only system reset works.
+   
++  #ifdef HYUK_CONTACT_HOMING
++    limits_go_home(held, held);
++    if (!sys.abort) { limits_go_home(xy_switches ^ held, held); }
++  #else
+   #ifdef HOMING_SINGLE_AXIS_COMMANDS
+     if (cycle_mask) { limits_go_home(cycle_mask); } // Perform homing cycle based on mask.
+     else
+@@ -236,9 +251,20 @@ void mc_homing_cycle(uint8_t cycle_mask)
+     #endif
+   }
+ 
++  #endif
++
+   protocol_execute_realtime(); // Check for reset and set system abort.
+   if (sys.abort) { return; } // Did not complete. Alarm state set by mc_alarm.
+ 
++  #ifdef HYUK_CONTACT_HOMING
++  if (limits_get_state() != xy_switches) {
++    system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_APPROACH);
++    mc_reset();
++    protocol_execute_realtime();
++    return;
++  }
++  #endif
++
+   // Homing cycle complete! Setup system for normal operation.
+   // -------------------------------------------------------------------------------------
+ 
+@@ -246,8 +272,12 @@ void mc_homing_cycle(uint8_t cycle_mask)
+   gc_sync_position();
+   plan_sync_position();
+ 
+-  // If hard limits feature enabled, re-enable hard limits pin change register after homing cycle.
+-  limits_init();
++  #ifdef HYUK_CONTACT_HOMING
++    // The contacts are still active. Jog can only move away until both clear.
++    sys.hyuk_home_state = 1;
++  #else
++    limits_init();
++  #endif
+ }
+ 
+ 
+diff --git a/grbl/report.c b/grbl/report.c
+index 666608a..79c40ca 100644
+--- a/grbl/report.c
++++ b/grbl/report.c
+@@ -369,6 +369,10 @@ void report_execute_startup_message(char *line, uint8_t status_code)
+ // Prints build info line
+ void report_build_info(char *line)
+ {
++  #ifdef HYUK_CONTACT_HOMING
++    printPgmString(PSTR("[HYUK:HELD-XY-JOG-V3"));
++    report_util_feedback_line_feed();
++  #endif
+   printPgmString(PSTR("[VER:" GRBL_VERSION "." GRBL_VERSION_BUILD ":"));
+   printString(line);
+   report_util_feedback_line_feed();
+diff --git a/grbl/system.h b/grbl/system.h
+index cfc9273..0a2a4f7 100644
+--- a/grbl/system.h
++++ b/grbl/system.h
+@@ -131,6 +131,9 @@ typedef struct {
+   uint8_t soft_limit;          // Tracks soft limit errors for the state machine. (boolean)
+   uint8_t step_control;        // Governs the step segment generator depending on system state.
+   uint8_t probe_succeeded;     // Tracks if last probing cycle was successful.
++  #ifdef HYUK_CONTACT_HOMING
++    uint8_t hyuk_home_state; // 0 unknown, 1 at contacts, 2 travel guards armed.
++  #endif
+   uint8_t homing_axis_lock;    // Locks axes when limits engage. Used as an axis motion mask in the stepper ISR.
+   #ifdef ENABLE_DUAL_AXIS
+     uint8_t homing_axis_lock_dual;
