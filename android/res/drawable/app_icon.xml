@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="72dp" android:height="72dp" android:viewportWidth="72" android:viewportHeight="72">
-    <path android:fillColor="#1C2736" android:pathData="M10,0 H62 Q72,0 72,10 V62 Q72,72 62,72 H10 Q0,72 0,62 V10 Q0,0 10,0 Z" />
-    <path android:fillColor="#B6E7FF" android:pathData="M15,15 H29 V18 H18 V29 H15 Z M43,15 H57 V29 H54 V18 H43 Z M15,43 H18 V54 H29 V57 H15 Z M54,43 H57 V57 H43 V54 H54 Z M36,27 A9,9 0,1 0,36 45 A9,9 0,1 0,36 27 Z" />
-</vector>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/brand_mark"
+    android:inset="23.333%" />

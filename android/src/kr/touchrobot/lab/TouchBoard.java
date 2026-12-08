@@ -19,7 +19,7 @@ import org.json.JSONObject;
 final class TouchBoard extends FrameLayout {
     static final String[] IDS = {"blue", "green", "red"};
     static final String[] NAMES = {"파랑", "초록", "빨강"};
-    static final int[] COLORS = {0xff9fd0ff, 0xff88ecbd, 0xffffa5a0};
+    static final int[] COLORS = {0xffa5d4ff, 0xffd7ec87, 0xffffb8ac};
 
     interface TapListener {
         void tapped(float x, float y, int detected, String rejection, long duration);
@@ -48,13 +48,13 @@ final class TouchBoard extends FrameLayout {
         this.layoutIndex = layoutIndex;
         setWillNotDraw(false);
         setClipToOutline(true);
-        setBackground(LabActivity.surface(0xff151c27, 0xff344356, dp(18)));
+        setBackground(LabActivity.surface(0xff162d25, 0xff162d25, dp(20)));
         for (int i = 0; i < tiles.length; i++) {
             TextView tile = new TextView(context);
             tile.setGravity(Gravity.CENTER);
             tile.setText(NAMES[i]);
             tile.setTextSize(19);
-            tile.setTextColor(0xff10141b);
+            tile.setTextColor(0xff162d25);
             tile.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             GradientDrawable background = LabActivity.surface(COLORS[i], COLORS[i], dp(12));
             tile.setBackground(background);
@@ -112,10 +112,12 @@ final class TouchBoard extends FrameLayout {
         super.onDraw(canvas);
         if (getWidth() < dp(60) || getHeight() < dp(60)) return;
         int step = dp(20);
-        paint.setColor(0xff253141);
-        paint.setStrokeWidth(dp(1));
-        for (int x = step; x < getWidth(); x += step) canvas.drawLine(x, 0, x, getHeight(), paint);
-        for (int y = step; y < getHeight(); y += step) canvas.drawLine(0, y, getWidth(), y, paint);
+        paint.setColor(0xff426155);
+        for (int x = step; x < getWidth(); x += step) {
+            for (int y = step; y < getHeight(); y += step) {
+                canvas.drawCircle(x, y, density * 0.8f, paint);
+            }
+        }
         float inset = fiducialInset();
         float right = getWidth() - inset;
         float bottom = getHeight() - inset;
@@ -126,7 +128,7 @@ final class TouchBoard extends FrameLayout {
     }
 
     private void drawFiducial(Canvas canvas, float x, float y, String label, boolean left) {
-        paint.setColor(0xffa4b8ce);
+        paint.setColor(0xffaac1b4);
         paint.setStrokeWidth(dp(1));
         canvas.drawLine(x - dp(6), y, x + dp(6), y, paint);
         canvas.drawLine(x, y - dp(6), x, y + dp(6), paint);

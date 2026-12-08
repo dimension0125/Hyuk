@@ -22,6 +22,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -40,12 +41,15 @@ import java.util.Locale;
 import java.util.UUID;
 
 public final class LabActivity extends Activity {
-    private static final int BACKGROUND = 0xff10141b;
-    private static final int PANEL = 0xff1b2431;
-    private static final int BORDER = 0xff344356;
-    private static final int INK = 0xffedf5ff;
-    private static final int MUTED = 0xffb0bace;
-    private static final int ACCENT = 0xffb6e7ff;
+    private static final int BACKGROUND = 0xfff5f6ee;
+    private static final int PANEL = 0xffffffff;
+    private static final int BORDER = 0xffdbe1d7;
+    private static final int INK = 0xff172b22;
+    private static final int MUTED = 0xff55685e;
+    private static final int ACCENT = 0xffd6ed80;
+    private static final int DEEP_GREEN = 0xff183b2f;
+    private static final int SUCCESS = 0xff226044;
+    private static final int WARNING = 0xff8b4827;
     private static final int EXPORT = 1;
     private static final int MICROPHONE = 2;
 
@@ -139,23 +143,44 @@ public final class LabActivity extends Activity {
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets safe = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            view.setPadding(safe.left + dp(16), safe.top + dp(8),
-                    safe.right + dp(16), safe.bottom + dp(8));
+            view.setPadding(safe.left + dp(18), safe.top + dp(8),
+                    safe.right + dp(18), safe.bottom + dp(8));
             return insets;
         });
         setContentView(root);
         root.requestApplyInsets();
 
-        LinearLayout nav = row();
-        addWeighted(nav, action("실험", !showHistory, () -> openTab(false)), 44, 8);
-        addWeighted(nav, action("기록", showHistory, () -> openTab(true)), 44, 8);
-        addWeighted(nav, action("로봇 연결", false, this::configureRobot), 44, 0);
-        root.addView(nav, fullWidth());
-        gap(root, 13);
+        LinearLayout header = row();
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.brand_mark);
+        logo.setBackground(surface(DEEP_GREEN, DEEP_GREEN, dp(13)));
+        logo.setPadding(dp(7), dp(7), dp(7), dp(7));
+        header.addView(logo, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        TextView title = text(getString(R.string.app_name), 25, INK, true);
+        title.setAccessibilityHeading(true);
+        LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(0, -2, 1);
+        titleSize.setMarginStart(dp(9));
+        header.addView(title, titleSize);
 
-        TextView title = text(showHistory ? "실험 기록" : "터치 로봇 실험실", 25, INK, true);
-        root.addView(title, fullWidth());
-        gap(root, 6);
+        TextView connect = action("로봇 연결", false, this::configureRobot);
+        connect.setPadding(dp(13), 0, dp(13), 0);
+        header.addView(connect, new LinearLayout.LayoutParams(-2, dp(48)));
+        root.addView(header, fullWidth());
+        gap(root, 10);
+
+        LinearLayout nav = row();
+        nav.setPadding(dp(3), dp(3), dp(3), dp(3));
+        int track = 0xffe8ece2;
+        nav.setBackground(surface(track, track, dp(17)));
+        TextView experiment = action("터치 실험", false, () -> openTab(false));
+        TextView history = action("기록", false, () -> openTab(true));
+        styleTab(experiment, !showHistory, track);
+        styleTab(history, showHistory, track);
+        addWeighted(nav, experiment, 44, 4);
+        addWeighted(nav, history, 44, 0);
+        root.addView(nav, fullWidth());
+        gap(root, 12);
+
         if (showHistory) renderHistory(); else renderExperiment();
         syncVoice();
     }
@@ -168,30 +193,47 @@ public final class LabActivity extends Activity {
     }
 
     private void renderExperiment() {
-        LinearLayout summary = row();
-        voiceStatus = text("", 13, MUTED, true);
-        voiceStatus.setSingleLine();
+        LinearLayout voiceCard = row();
+        voiceCard.setPadding(dp(13), dp(6), dp(6), dp(6));
+        voiceCard.setBackground(surface(DEEP_GREEN, DEEP_GREEN, dp(18)));
+        LinearLayout voiceCopy = new LinearLayout(this);
+        voiceCopy.setOrientation(LinearLayout.VERTICAL);
+        voiceCopy.addView(text("음성 제어", 15, 0xffffffff, true), fullWidth());
+        voiceStatus = text("", 12, 0xffc9ddcf, false);
+        voiceStatus.setMaxLines(2);
         voiceStatus.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams statusSize = new LinearLayout.LayoutParams(0, dp(23), 1);
-        statusSize.setMarginEnd(dp(8));
-        summary.addView(voiceStatus, statusSize);
-        countLabel = text("", 13, ACCENT, true);
-        summary.addView(countLabel, new LinearLayout.LayoutParams(-2, dp(23)));
+        voiceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        voiceCopy.addView(voiceStatus, fullWidth());
+        LinearLayout.LayoutParams voiceCopySize = new LinearLayout.LayoutParams(0, -2, 1);
+        voiceCopySize.setMarginEnd(dp(8));
+        voiceCard.addView(voiceCopy, voiceCopySize);
+
+        voiceButton = action("", true, this::toggleVoice);
+        voiceButton.setPadding(dp(12), 0, dp(12), 0);
+        voiceCard.addView(voiceButton, new LinearLayout.LayoutParams(-2, dp(48)));
+        root.addView(voiceCard, fullWidth());
+        updateVoiceControls(null);
+        gap(root, 12);
+
+        LinearLayout summary = row();
+        TextView targetLabel = text("목표 색상", 15, INK, true);
+        targetLabel.setAccessibilityHeading(true);
+        summary.addView(targetLabel, new LinearLayout.LayoutParams(0, -2, 1));
+        countLabel = text("", 12, MUTED, true);
+        summary.addView(countLabel, new LinearLayout.LayoutParams(-2, -2));
         root.addView(summary, fullWidth());
         updateCounts();
+        gap(root, 5);
 
         LinearLayout targets = row();
         for (int i = 0; i < choices.length; i++) {
             final int color = i;
             choices[i] = action(TouchBoard.NAMES[i], false, () -> selectTarget(color));
-            addWeighted(targets, choices[i], 46, 6);
+            addWeighted(targets, choices[i], 48, i == choices.length - 1 ? 0 : 6);
         }
-        voiceButton = action("", false, this::toggleVoice);
-        addWeighted(targets, voiceButton, 46, 0);
         root.addView(targets, fullWidth());
         updateChoices();
-        updateVoiceControls(null);
-        gap(root, 9);
+        gap(root, 8);
 
         board = new TouchBoard(this, layout, this::registerTouch);
         root.addView(board, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -199,8 +241,8 @@ public final class LabActivity extends Activity {
 
         LinearLayout result = new LinearLayout(this);
         result.setOrientation(LinearLayout.VERTICAL);
-        result.setBackground(surface(PANEL, BORDER, dp(12)));
-        result.setPadding(dp(12), dp(5), dp(12), dp(5));
+        result.setBackground(surface(PANEL, BORDER, dp(16)));
+        result.setPadding(dp(12), dp(7), dp(12), dp(7));
         resultTitle = text("", 14, INK, true);
         resultTitle.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         resultDetail = text("", 12, MUTED, false);
@@ -215,10 +257,16 @@ public final class LabActivity extends Activity {
         gap(root, 7);
 
         LinearLayout options = row();
-        addWeighted(options, action("배치 변경", false, this::rotateLayout), 44, 6);
-        addWeighted(options, action("좌표 복사", false, this::copyGeometry), 44, 6);
-        addWeighted(options, action("미입력 기록", false, this::registerMissing), 44, 0);
+        addWeighted(options, action("배치 변경", false, this::rotateLayout), 48, 6);
+        addWeighted(options, action("좌표 복사", false, this::copyGeometry), 48, 6);
+        addWeighted(options, action("미입력 기록", false, this::registerMissing), 48, 0);
         root.addView(options, fullWidth());
+    }
+
+    private void styleTab(TextView tab, boolean selected, int track) {
+        tab.setSelected(selected);
+        tab.setTextColor(selected ? INK : MUTED);
+        tab.setBackground(buttonSurface(selected ? PANEL : track, selected ? BORDER : track, INK));
     }
 
     private void updateCounts() {
@@ -230,10 +278,11 @@ public final class LabActivity extends Activity {
         for (int i = 0; i < choices.length; i++) {
             boolean selected = i == expected;
             int color = TouchBoard.COLORS[i];
-            choices[i].setTextColor(selected ? BACKGROUND : color);
+            choices[i].setText(selected ? "✓  " + TouchBoard.NAMES[i] : TouchBoard.NAMES[i]);
+            choices[i].setTextColor(INK);
             choices[i].setSelected(selected);
             choices[i].setBackground(buttonSurface(selected ? color : PANEL,
-                    selected ? color : BORDER, selected ? BACKGROUND : INK));
+                    selected ? color : BORDER, INK));
         }
     }
 
@@ -307,11 +356,11 @@ public final class LabActivity extends Activity {
         boolean active = voiceEnabled && permitted;
         voiceButton.setText(active ? "명령 끄기" : permitted ? "명령 켜기" : "음성 켜기");
         voiceButton.setSelected(active);
-        voiceButton.setTextColor(active ? BACKGROUND : INK);
-        voiceButton.setBackground(buttonSurface(active ? ACCENT : PANEL,
-                active ? ACCENT : BORDER, active ? BACKGROUND : INK));
+        voiceButton.setTextColor(active ? 0xffffffff : INK);
+        voiceButton.setBackground(buttonSurface(active ? 0xff284b3d : ACCENT,
+                active ? 0xff668774 : ACCENT, active ? 0xffffffff : INK));
         String status = active ? "음성 명령 대기 중" : permitted
-                ? "호출어 대기 중 · 혁아 / 하이 혁" : "누를 목표 선택";
+                ? "호출어 대기 · 하이 탭핀" : "색을 말해서 목표를 선택해요";
         voiceStatus.setText(message == null ? status : message);
     }
 
@@ -460,7 +509,7 @@ public final class LabActivity extends Activity {
         boolean hit = outcome.equals("hit");
         if (x == null) board.clearMarker(); else board.mark(x, y, hit);
         resultTitle.setText(status(outcome) + " · 목표 " + TouchBoard.NAMES[expected]);
-        resultTitle.setTextColor(hit ? TouchBoard.COLORS[1] : 0xffffd292);
+        resultTitle.setTextColor(hit ? SUCCESS : WARNING);
         resultDetail.setText(x == null ? "화면 입력 없이 종료한 시도" :
                 String.format(Locale.US, "입력 (%.1f, %.1f) · 중심 거리 %.1f px", x, y, distance));
         updateCounts();
@@ -495,7 +544,9 @@ public final class LabActivity extends Activity {
 
     private void renderHistory() {
         int[] count = trials.counts();
-        TextView summary = text("전체 " + count[0] + "회   ·   성공 " + count[1] + "회", 14, ACCENT, true);
+        LinearLayout summary = row();
+        addWeighted(summary, statistic("전체 시도", count[0], PANEL), 76, 8);
+        addWeighted(summary, statistic("성공", count[1], 0xffe5f0d0), 76, 0);
         root.addView(summary, fullWidth());
         gap(root, 10);
 
@@ -518,7 +569,10 @@ public final class LabActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         List<String[]> items = trials.recent();
         if (items.isEmpty()) {
-            list.addView(text("실험 화면에서 터치를 기록하면 여기에 표시됩니다.", 15, MUTED, false));
+            TextView empty = text("터치 실험을 하면 여기에 기록이 쌓여요.", 15, MUTED, false);
+            empty.setPadding(dp(16), dp(18), dp(16), dp(18));
+            empty.setBackground(surface(PANEL, BORDER, dp(16)));
+            list.addView(empty, fullWidth());
             return;
         }
         if (count[0] > items.size()) {
@@ -532,7 +586,7 @@ public final class LabActivity extends Activity {
             card.setPadding(dp(13), dp(9), dp(13), dp(9));
             card.setBackground(surface(PANEL, BORDER, dp(12)));
             card.addView(text(status(item[3]) + " · 목표 " + colorName(item[1]), 16,
-                    item[3].equals("hit") ? TouchBoard.COLORS[1] : 0xffffd292, true));
+                    item[3].equals("hit") ? SUCCESS : WARNING, true));
             String detail = "입력 " + colorName(item[2]);
             if (item[4] != null) detail += String.format(Locale.US,
                     " · 중심 거리 %.1f px", Double.parseDouble(item[4]));
@@ -541,6 +595,17 @@ public final class LabActivity extends Activity {
             list.addView(card, fullWidth());
             gap(list, 7);
         }
+    }
+
+    private LinearLayout statistic(String label, int count, int color) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(14), 0, dp(14), 0);
+        card.setBackground(surface(color, BORDER, dp(16)));
+        card.addView(text(label, 12, MUTED, true));
+        card.addView(text(count + "회", 23, INK, true));
+        return card;
     }
 
     private void confirmClear() {
@@ -615,10 +680,10 @@ public final class LabActivity extends Activity {
     }
 
     private TextView action(String name, boolean primary, Runnable listener) {
-        TextView view = text(name, 14, primary ? BACKGROUND : INK, true);
+        TextView view = text(name, 14, INK, true);
         view.setGravity(Gravity.CENTER);
         view.setBackground(buttonSurface(primary ? ACCENT : PANEL, primary ? ACCENT : BORDER,
-                primary ? BACKGROUND : INK));
+                INK));
         view.setOnClickListener(clicked -> listener.run());
         view.setFocusable(true);
         view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -633,7 +698,7 @@ public final class LabActivity extends Activity {
 
     private RippleDrawable buttonSurface(int fill, int stroke, int ripple) {
         return new RippleDrawable(ColorStateList.valueOf((ripple & 0x00ffffff) | 0x33000000),
-                surface(fill, stroke, dp(10)), null);
+                surface(fill, stroke, dp(13)), null);
     }
 
     static GradientDrawable surface(int fill, int stroke, int radius) {

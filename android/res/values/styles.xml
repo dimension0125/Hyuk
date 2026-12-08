@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">터치 로봇 실험실</string>
-    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#10141B</item>
-        <item name="android:colorAccent">#B6E7FF</item>
+    <string name="app_name">탭핀</string>
+    <color name="launcher_background">#183B2F</color>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F6EE</item>
+        <item name="android:windowSplashScreenBackground">#F5F6EE</item>
+        <item name="android:colorAccent">#226044</item>
         <item name="android:fontFamily">sans-serif</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

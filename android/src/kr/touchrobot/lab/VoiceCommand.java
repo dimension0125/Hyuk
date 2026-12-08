@@ -16,7 +16,7 @@ final class VoiceCommand {
     };
     private static final Pattern ACTION = Pattern.compile("눌러|누르기|선택|터치|클릭|탭해");
     private static final Pattern NEGATION = Pattern.compile("누르지|눌러선안|하지마|하지않|안눌러|안누르|말고|아니라|취소");
-    private static final Pattern WAKE_WORDS = Pattern.compile("혁아|하이혁(?:아)?");
+    private static final Pattern WAKE_WORDS = Pattern.compile("혁아|하이혁(?:아)?|탭핀아?|하이탭핀(?:아)?");
     private static final Pattern STOP_WORDS = Pattern.compile(
             "(?:음성|마이크)(?:인식|입력|듣기)?(?:꺼(?:줘|주세요)?|끄기|그만(?:해|해줘)?|중지)");
 

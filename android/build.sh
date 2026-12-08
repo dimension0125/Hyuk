@@ -21,11 +21,11 @@ fi
 mkdir -p build
 build_dir="$(mktemp -d "$PWD/build/package.XXXXXX")"
 trap 'rm -rf "$build_dir"' EXIT
-mkdir -p "$build_dir/classes"
+mkdir -p "$build_dir/classes" "$build_dir/generated"
 "$build_tools/aapt2" compile --dir res -o "$build_dir/resources.zip"
 "$build_tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml \
-  -o "$build_dir/base.apk" "$build_dir/resources.zip"
-"${java_bin}javac" -encoding UTF-8 --release 17 -classpath "$platform" -d "$build_dir/classes" src/kr/touchrobot/lab/*.java
+  --java "$build_dir/generated" -o "$build_dir/base.apk" "$build_dir/resources.zip"
+"${java_bin}javac" -encoding UTF-8 --release 17 -classpath "$platform" -d "$build_dir/classes" "$build_dir/generated/kr/touchrobot/lab/R.java" src/kr/touchrobot/lab/*.java
 "${java_bin}jar" cf "$build_dir/classes.jar" -C "$build_dir/classes" .
 "$build_tools/d8" --lib "$platform" --min-api 31 --output "$build_dir" "$build_dir/classes.jar"
 (cd "$build_dir" && zip -q -X base.apk classes.dex)
