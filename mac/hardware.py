@@ -23,6 +23,7 @@ class Robot:
         self.lock = Lock()
         self.home = None
         self.targets = {}
+        self.travel_box = None
 
     def disconnect(self):
         if self.connections:
@@ -30,6 +31,7 @@ class Robot:
             self.connections = None
         self.home = None
         self.targets.clear()
+        self.travel_box = None
 
     def connect(self):
         if not self.connections:
@@ -90,8 +92,9 @@ class Robot:
             self.wait_for_homing_response(search_axis)
             final_pins = frozenset("XY") if self.held_y_home else frozenset()
             home = self.position(expected_pins=final_pins)
-            if self.home != home:
+            if self.positioning_trial or self.home != home:
                 self.targets.clear()
+                self.travel_box = None
             self.home = home
             return {"home": home}
         except (OSError, control.ControllerError):
@@ -148,8 +151,26 @@ class Robot:
                 action = payload.get("action")
                 if action == "status":
                     return {"uno": self.report(), "pen": control.pen_status(self.pen),
-                            "home": self.home, "targets": self.targets.copy()}
+                            "home": self.home, "targets": self.targets.copy(),
+                            "travel_box": self.travel_box}
                 self.require_home(positioning=True)
+                if self.positioning_trial and action == "record_corner":
+                    corner = self.position()
+                    if payload.get("corner") == "park":
+                        self.travel_box = (corner, corner)
+                        return {"park": corner}
+                    if payload.get("corner") != "far" or self.travel_box is None:
+                        raise ValueError("먼저 안전한 대기 위치를 park로 저장해 줘.")
+                    park = self.travel_box[0]
+                    if any(abs(a - b) < 1 for a, b in zip(park, corner)):
+                        raise ValueError("두 축 모두 이동 범위를 확보해 줘.")
+                    self.travel_box = (park, corner)
+                    return {"travel_box": self.travel_box}
+                if self.positioning_trial and action == "round_trip":
+                    target = payload.get("target")
+                    if not isinstance(target, str) or target not in self.targets:
+                        raise ValueError("먼저 실물에서 맞춘 버튼 위치를 저장해 줘.")
+                    return self.positioning_round_trip(self.targets[target])
                 if action == "jog":
                     axis, distance = payload["axis"], float(payload["mm"])
                     max_distance = 10 if self.positioning_trial else 5
@@ -201,6 +222,41 @@ class Robot:
             raise control.ControllerError("이동 중 새 스위치 입력이 감지됐어.")
         return {"position": self.position(expected_pins=remaining, report=report),
                 "switches": sorted(remaining), "previous": before}
+
+    def positioning_round_trip(self, target):
+        if self.travel_box is None or self.travel_box[0] == self.travel_box[1]:
+            raise ValueError("실측한 작업 범위의 두 모서리를 먼저 등록해 줘.")
+        park, far = self.travel_box
+        start = self.position()
+        if any(abs(a - b) > 0.05 for a, b in zip(start, park)):
+            raise ValueError("왕복 시험은 저장한 대기 위치에서 시작해 줘.")
+        if any(not min(a, b) <= value <= max(a, b) for a, b, value in zip(park, far, target)):
+            raise ValueError("버튼 위치가 확인한 작업 범위를 벗어나.")
+        if any(not isfinite(value) for point in (park, far, target) for value in point):
+            raise ValueError("좌표를 다시 등록해 줘.")
+        if not control.pen_status(self.pen).endswith("| READY"):
+            raise ValueError("펜 UP·DOWN 보정이 필요해.")
+
+        self.move_within_box(park, target, (0, 1))
+        control.pen_command(self.pen, "TAP")
+        self.move_within_box(target, park, (1, 0))
+        return {"target": target, "returned_to": self.position()}
+
+    def move_within_box(self, start, target, axes):
+        expected = list(start)
+        for index in axes:
+            while abs(target[index] - expected[index]) > 0.05:
+                current = self.position()
+                if any(abs(a - b) > 0.05 for a, b in zip(current, expected)):
+                    raise control.ControllerError("이동 전 위치가 달라서 왕복을 중단했어.")
+                delta = target[index] - current[index]
+                step = max(-10.0, min(10.0, delta))
+                expected[index] = round(current[index] + step, 3)
+                result = self.positioning_jog("XY"[index], step)
+                if result["switches"] or any(
+                    abs(a - b) > 0.05 for a, b in zip(result["position"], expected)
+                ):
+                    raise control.ControllerError("예상 위치나 스위치 상태가 달라서 왕복을 중단했어.")
 
     def abort(self):
         if self.connections:
