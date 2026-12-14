@@ -1,64 +1,52 @@
-# Hyuk 팀 인계
+# 혁 프로젝트 인계
 
-## 지금까지 확인한 상태
+혁은 Android 음성 명령을 받아 CoreXY 로봇으로 휴대폰을 누르는 프로젝트다. 폰이 인식한 명령은 같은 Wi-Fi의 맥으로 전달된다. 맥은 UNO가 X·Y를 이동하도록 하고 ESP32-C3가 펜을 내려 실제 화면을 터치하게 한다.
 
-- 아이폰 Safari에서 색상 버튼 화면을 열고 모의 실행까지 확인했다. UNO의 XY 이동과 ESP32의 펜 승강은 각각 확인했다.
-- 같은 UNO에는 CoreXY 시험 펌웨어 `HELD-XY-JOG-V7`을 올렸다. X·Y 레버가 둘 다 눌린 곳을 이동 없이 원점으로 잡고, Y와 X 순으로 각각 10mm씩 명령해서 두 레버가 풀리는 것을 확인했다.
-- X를 움직일 때 실제 Y 위치가 레버 쪽으로 밀리는 현상이 보였다. 보드가 표시한 10mm는 명령 기준이며 실측값은 없다. 파란 버튼 도착, 실물 터치, 축 간 오차 보정은 아직 검증 전이다.
-- 당시 UNO 설정은 `$100=5`, `$101=5`, `$23=3`이었고 X·Y 드라이버의 마이크로스텝 점퍼 캡은 없었다. 같은 보드라면 USB를 옮겨 꽂아도 펌웨어는 유지된다. 이전 250 steps/mm 설정에서는 과이동으로 기구가 파손된 적이 있다.
-- ESP32-C3는 GPIO7로 SG90을 제어한다. 마지막 확인값은 UP 2000µs, DOWN 1500µs였다. 스케치는 `firmware/CoreXY_Pen_Control/`에 있다.
+## 친구 맥에서 시작
 
-## 친구 맥에서 웹 화면 열기
-
-저장소 루트에서 Python 3로 실행한다. 추가 Python 패키지는 필요 없다.
+저장소 루트에서 실행한다.
 
 ```sh
-python3 -m mac.server --host 127.0.0.1 --port 8765
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m mac.start_tappin --connection-only
 ```
 
-맥에서 `http://127.0.0.1:8765/`를 열면 모의 화면이다. 아이폰에서는 같은 Wi-Fi에 연결한 뒤 `--host`에 맥의 Wi-Fi IP를 쓰고 `--port 8767`로 별도 실행한다. Safari에서 `http://맥-IP:8767/`을 열면 된다. 이 화면의 버튼은 모의 실행이다.
+1. 맥에서 [터치 모니터](http://127.0.0.1:8770/)를 연다. `--connection-only`에서는 USB 보드 없이 앱 연결과 캡처 인식을 확인할 수 있다. 캡처 OCR을 빌드하려면 macOS의 Xcode Command Line Tools가 필요하다.
+2. [혁 1.7.1 APK](android/build/touch-robot-lab.apk)를 설치한다. 같은 Wi-Fi에서 앱의 **로봇 연결**에 `.venv/bin/python -m mac.start_tappin --pair-code`로 표시되는 코드를 입력한다. 자동 탐색이 안 되면 시작 명령이 출력한 `맥 IPv4:8768`을 수동으로 넣는다. 기기 간 통신이 차단된 Wi-Fi에서는 같은 핫스팟을 쓴다. 맥을 바꾸면 새 맥에서 만든 연결 코드로 등록한다.
+3. 실물 시연이 필요하면 UNO와 ESP32-C3를 각각 USB로 연결하고 Arduino IDE 시리얼 모니터를 닫는다. `ls /dev/cu.*`로 찾는다. 자동 탐색은 각각 `/dev/cu.usbserial-*`와 `/dev/cu.usbmodem*`을 사용한다. 필요하면 시작 명령에 `--uno <포트> --pen <포트>`를 지정한다.
+4. 휴대폰을 기존 보정 위치에 고정하고 `.venv/bin/python -m mac.start_tappin`을 실행한다. 처음 연결하거나 원점을 잃었으면 복구를 묻는다. 펜이 들려 있고 손과 케이블이 경로 밖에 있고 12V 모터 전원이 켜진 상태에서 진행한다. 복구 중 원점 탐색, 접점 이탈, 펜을 올린 상태의 이동 영역 확인을 거쳐 저장 좌표를 복구한다.
+5. 실험 화면에서 음성을 켜고 “혁아”, 이어 “파란 버튼 눌러 줘” 또는 “원점 복귀”라고 말한다. 모니터에서 명령, 예상 이동 경로와 실제 접점을 확인한다. 펜 사이클 완료는 펜 동작 응답이고, 화면 터치 성공은 휴대폰의 실제 입력 로그로 확인한다.
 
-## 실물 위치 시험 이어서 하기
+APK는 `bash android/build.sh`로 재빌드한다. JDK 17 이상, Android SDK Platform 36, Build-Tools 36.0.0이 필요하다. 다른 키로 서명한 APK로 바꾸기 전 앱 기록을 CSV로 저장한다. 기존 개발 키, 연결 코드, 폰 주소, 로컬 DB와 로그는 Git에 포함하지 않는다.
 
-1. 폰을 빼고 12V 모터 전원을 끈 상태에서 UNO와 ESP32를 USB로 연결한다. Arduino IDE 시리얼 모니터를 닫고 `ls /dev/cu.*`로 새 맥의 두 포트를 확인한다.
-2. 아래 포트를 실제 값으로 바꿔 서버를 켠다. 서버 시작만으로는 이동하지 않는다. 다른 UNO를 쓰거나 펌웨어 식별자가 다르면 [펌웨어 안내](firmware/uno-contact-homing/README.md)를 확인한다.
+## 코드와 데이터의 위치
 
-```sh
-python3 -m mac.server --host 127.0.0.1 --port 8765 \
-  --uno /dev/cu.usbserial-실제번호 --pen /dev/cu.usbmodem실제번호 \
-  --live-client 127.0.0.1 --positioning-trial
-```
+| 구성 | 시작 파일 |
+| --- | --- |
+| Java Android 앱, 음성·버튼·페어링 | `android/src/kr/touchrobot/lab/`의 `LabActivity`, `VoiceInput`, `VoiceCommand`, `RobotLink`, `TouchBoard` |
+| 다른 앱 화면 공유·음성 인식 | `ScreenVoiceService.java` (MediaProjection, 명령 시 캡처 암호화) |
+| 맥 시작 및 복구 절차 | `mac/start_tappin.py` |
+| Flask 앱 연결 API와 작업 처리 | `mac/voice_bridge.py` (8768), `mac/pairing.py` |
+| 실물 제어와 좌표·리미트 검증 | `mac/server.py` (로컬 제어 8766), `mac/hardware.py`, `mac/corexy_control.py` |
+| Flask 터치 모니터 및 예상 경로 | `mac/touch_monitor.py`·`touch_monitor.html` (8770), `mac/twin.py` |
+| SQLite, 화면 인식, 보정 | `mac/storage.py`, `mac/screen_target.py`·`screen_ocr.swift` (macOS Vision), `mac/touch_calibration.py`, `mac/touch_sensor.py` |
+| 펌웨어와 기구 | [UNO V11과 이전 버전](firmware/uno-contact-homing/README.md), [ESP32-C3 펜 제어](firmware/CoreXY_Pen_Control/), [최종 보강 STL 4개](hardware/print/README.md) |
 
-3. 12V를 끈 채 기구를 손으로 옮겨 실제 X·Y 레버를 둘 다 누른다. 별도 터미널에서 아래 조회를 실행한다. 응답에 `Pn:XY`가 보이면 그때 `home`으로 원점을 등록한다. `Pn:X` 또는 `Pn:Y`만 뜨면 스위치나 배선 상태를 먼저 확인한다. 한쪽만 눌린 상태에서 원점 명령을 보내면 펌웨어가 다른 쪽을 찾으려 한다.
+명령은 `POST /tap`, `/home`, `/screen-command`로 들어온다. 앱은 `/layout`과 `/touch`로 배치와 실제 접점을 보낸다. `trial_id`로 터치 기록을 연결한다. 명령·배치·터치 데이터는 `uno-backup/tappin-runtime/tappin.sqlite3`에 저장되고, 오래된 JSONL은 최초 실행 때 한 번 가져온다. 최근 캡처는 맥의 메모리에만 둔다. 제품명은 **혁**이고, 호환성이 필요한 코드와 DNS-SD 서비스 이름에는 기존 `tappin`이 남아 있다.
 
-```sh
-ctl() {
-  curl -fsS -H 'Content-Type: application/json' --data "$1" http://127.0.0.1:8766/control
-}
-ctl '{"action":"status"}'
-# 응답에 Pn:XY가 보일 때 실행
-ctl '{"action":"home"}'
-```
+## 시연 보정과 문제 해결
 
-4. 펜이 올라가 있고 레일과 벨트가 비어 있는 상태에서 12V를 켠다. 아래 명령을 한 줄씩 실행한다. Y 이동 후 응답의 `switches`에 X만 남을 때 X를 실행한다. X 이동 후에는 `switches`가 빈 배열이어야 한다.
+- 2026-12-14 기록에 파랑·빨강·초록 세 대상의 실제 터치 성공이 남아 있다. 시연용 UNO는 `COREXY-SPEED-V11`, ESP32-C3의 SG90 제어 핀은 GPIO7이다.
+- [시연 보정 파일](uno-backup/tappin-color-reference.json)의 단위는 mm다. 기존 기계 좌표의 원점은 `[-200, -200]`이고, 이탈량은 X 4mm와 Y 5.6mm다. 파랑 `[-96, -132.4]`, 빨강 `[-142, -125.4]`, 초록 `[-117, -111.4]`이며 세 색 모두 1570µs와 700ms를 사용한다. 파일의 V9 표기는 보정값을 얻은 버전이다. 현재 V11에서 같은 기구와 거치 상태로 사용했다.
+- X·Y의 5 steps/mm는 이 장비의 점퍼·배선 조건에 맞춘 값이다. 이전 설정에서 5mm 명령에 과이동이 있었으므로 드라이버나 점퍼, 속도, 이동 한도를 바꾸면 눈금으로 짧은 이동부터 확인한다. 다른 폰, 거치 위치, 화면 방향·배치에는 예전 좌표를 그대로 쓰지 않는다.
+- **연결 끊김**은 두 USB 포트, 같은 Wi-Fi, 앱 연결 코드 순으로 확인한다. **로봇 점검 필요**는 먼저 `http://127.0.0.1:8768/status`와 `uno-backup/tappin-runtime/`의 로그로 구분한다. `ALARM:9` 또는 X/Y 접점 불일치가 반복되면 모터용 12V를 끈 상태에서 레버와 배선, 눌림·풀림 신호를 점검한다. 접점 경보를 우회하거나 좌표를 임의로 덮어쓰면 안 된다.
+- 같은 실험 배치에서 실제 터치를 충분히 모으면 맥이 다음 탭을 최대 1mm 보정한다. 서버를 재시작하거나 앱에서 **보정 초기화**를 누르면 보정이 초기화된다. 모니터의 움직이는 점은 예상 경로, 실제 표시는 Android 또는 USB에서 관측한 터치다.
 
-```sh
-ctl '{"action":"jog","axis":"Y","mm":10}'
-ctl '{"action":"jog","axis":"X","mm":10}'
-```
+## 다음에 개발할 부분
 
-5. 원점 레버에서 벗어난 뒤, X를 움직일 때 실제 Y가 얼마나 밀리는지 재고 같은 명령에서 반복되는지 확인한다. Y 이동 때 X가 밀리는지도 확인한다. 레버 재접촉, 걸림 또는 예상보다 큰 움직임이 생기면 현장에서 모터 전원을 끈다.
+1. **다른 앱 실물 검증.** 앱의 **다른 앱 → 인식만 확인**에서 전체 화면 공유 후 “혁아, 저장 눌러 줘”처럼 화면에 보이는 텍스트를 말한다. 화면 캡처, OCR, 좌표 계산 경로가 있다. 실물 모드는 동일한 거치 상태에서 각 색의 유효한 터치 표본을 최소 세 개씩 모은 뒤 사용한다. 보정 삼각형과 기계 이동 범위 안에서만 탭을 허용한다. 다른 앱에서 이동·접점 기록·오차 보정까지 이어지는 실물 통합 시험이 남았다.
+2. **다른 앱 실제 접점.** 대상 안드로이드 기기에서 USB 디버깅을 허용한 뒤 `adb devices`, `adb -s <ID> shell getevent -lp`로 터치 입력 장치(`ABS_MT_POSITION_X/Y`가 있는 `/dev/input/eventN`)를 찾는다. 시작 명령에 `--touch-serial <ID> --touch-input /dev/input/eventN`을 함께 준다. 실험 앱에서 세 색의 USB 접점과 앱 접점을 일치시켜야 사용 가능하다. 외부 앱에서 같은 목표의 일관된 오차 세 건으로 최대 1mm를 보정하도록 구현돼 있다. 기기별 USB 입력 권한과 실물 동작은 확인할 부분이다.
+3. **이름 없는 아이콘과 중복 후보.** 현재는 화면에서 유일하게 일치하는 글자에만 탭을 허용한다. “돋보기”, “오른쪽 위 톱니바퀴”를 지원하려면 아이콘 후보 탐지와 위치 표현을 추가하고, 모호한 후보는 모니터에서 확인하도록 한다. 실제 이동 전에 캡처→후보→예상 좌표만 연결해 시험한다.
 
-파란 버튼까지 X·Y 각각 약 80mm는 추정값이다. 좌표를 실측하면서 조그로 위치를 잡은 뒤 `ctl '{"action":"save","target":"blue"}'`로 저장할 수 있다. 시험 모드에서는 위치 저장까지 할 수 있다. 원점과 버튼 좌표는 서버를 재시작하면 다시 잡아야 한다.
-
-## V8 맥 제어 시험판
-
-V8은 맥 서버의 왕복 시험 기능이다. UNO에는 V7을 그대로 쓰며, 10mm·50스텝 제한과 리미트 감지가 적용된다. 기존 명령대로 로컬에서 `--positioning-trial`로 실행한다. 시험은 맥의 로컬 제어에서 실행한다.
-
-1. 원점 등록 후 양쪽 레버를 풀고, X·Y 실제 이동 거리와 교차 축 밀림을 자로 확인한다. 파손 부위, 풀리·벨트 고정, 폰을 비운 상태에서 시험할 경로도 확인한다. 축이 밀리거나 실제 위치를 확인할 수 없으면 왕복 시험을 진행하지 않는다.
-2. 레버에서 충분히 떨어진 대기 위치에 펜을 놓고 `ctl '{"action":"record_corner","corner":"park"}'`를 실행한다.
-3. 확인한 작업 영역의 반대쪽 모서리로 한 축씩 이동한 뒤 `ctl '{"action":"record_corner","corner":"far"}'`를 실행한다. 두 모서리를 잇는 사각형 전체를 사용할 수 있어야 한다.
-4. 해당 범위 안에 있는 파란 버튼 위치를 맞추고 `ctl '{"action":"save","target":"blue"}'`로 저장한다. 150mm를 시험하려면 해당 위치가 실제 범위 안에 있는지 실측하고 그 지점을 저장한다.
-5. 조그로 대기 위치에 돌아간 뒤 `ctl '{"action":"round_trip","target":"blue"}'`를 한 번 실행한다. 펜을 든 채 각 축을 최대 10mm씩 움직이고, 저장 위치에서 TAP을 한 번 실행한 다음 같은 경로를 역순으로 돌아온다. 대기 위치는 리미트 레버를 다시 누르지 않는 지점이다. 좌표·스위치 오류가 발생하면 남은 이동 및 자동 복귀를 중단한다.
-
-장거리 왕복은 V7의 30mm/min 속도 제한을 따른다. 150mm씩 두 축으로 갔다 돌아오는 명령은 약 20분이 걸릴 수 있다. 가동 범위와 버튼 위치는 원점을 다시 등록하거나 연결이 끊기면 다시 기록한다. 실제 화면 터치는 앱에서 별도로 확인한다.
+개발할 때 먼저 `python3 -m compileall -q mac`, `git diff --check`, `bash android/build.sh`를 확인한다. 새 동작은 연결 전용 모드와 가상 좌표로 확인한 뒤 실물에서 한 단계씩 검증한다.

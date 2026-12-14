@@ -28,6 +28,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -38,6 +39,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class LabActivity extends Activity {
     private static final int BACKGROUND = 0xff10141b;
@@ -48,8 +51,14 @@ public final class LabActivity extends Activity {
     private static final int ACCENT = 0xffb6e7ff;
     private static final int EXPORT = 1;
     private static final int MICROPHONE = 2;
+    private static final int SCREEN_CAPTURE = 3;
+    private static final int SCREEN_MIC = 4;
+    private static final int SCREEN_NOTIFICATIONS = 5;
+    private boolean screenPreview;
 
     private final TextView[] choices = new TextView[TouchBoard.IDS.length];
+    private final ExecutorService monitorNetwork = Executors.newSingleThreadExecutor();
+    private String monitorLayoutKey;
     private LinearLayout root;
     private TouchBoard board;
     private TextView resultTitle;
@@ -65,6 +74,7 @@ public final class LabActivity extends Activity {
     private boolean configuringRobot;
     private boolean sendingRobotCommand;
     private SharedPreferences settings;
+    private RobotLink robot;
     private TrialStore trials;
     private int expected;
     private int layout;
@@ -77,6 +87,7 @@ public final class LabActivity extends Activity {
         density = getResources().getDisplayMetrics().density;
         settings = getSharedPreferences("lab", MODE_PRIVATE);
         trials = new TrialStore(this);
+        robot = new RobotLink(this);
         voiceEnabled = settings.getBoolean("voice_enabled", false);
         voice = new VoiceInput(this, new VoiceInput.Callbacks() {
             @Override public void ready() {
@@ -86,8 +97,8 @@ public final class LabActivity extends Activity {
                 }
             }
 
-            @Override public void heard(String phrase) {
-                acceptVoice(phrase);
+            @Override public void heard(VoiceCommand.Match match) {
+                acceptVoice(match);
             }
 
             @Override public void failed(String message) {
@@ -112,6 +123,8 @@ public final class LabActivity extends Activity {
         super.onResume();
         resumed = true;
         syncVoice();
+        monitorLayoutKey = null;
+        syncMonitorLayout();
     }
 
     @Override protected void onPause() {
@@ -129,6 +142,7 @@ public final class LabActivity extends Activity {
     @Override protected void onDestroy() {
         feedback.close();
         trials.close();
+        monitorNetwork.shutdown();
         super.onDestroy();
     }
 
@@ -149,7 +163,8 @@ public final class LabActivity extends Activity {
         LinearLayout nav = row();
         addWeighted(nav, action("실험", !showHistory, () -> openTab(false)), 44, 8);
         addWeighted(nav, action("기록", showHistory, () -> openTab(true)), 44, 8);
-        addWeighted(nav, action("로봇 연결", false, this::configureRobot), 44, 0);
+        addWeighted(nav, action("로봇 연결", false, this::configureRobot), 44, 6);
+        addWeighted(nav, action("다른 앱", false, this::configureScreenVoice), 44, 0);
         root.addView(nav, fullWidth());
         gap(root, 13);
 
@@ -193,7 +208,7 @@ public final class LabActivity extends Activity {
         updateVoiceControls(null);
         gap(root, 9);
 
-        board = new TouchBoard(this, layout, this::registerTouch);
+        board = new TouchBoard(this, layout, this::registerTouch, this::syncMonitorLayout);
         root.addView(board, new LinearLayout.LayoutParams(-1, 0, 1));
         gap(root, 8);
 
@@ -276,6 +291,11 @@ public final class LabActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
+        if (request == SCREEN_MIC || request == SCREEN_NOTIFICATIONS) {
+            if (microphoneAllowed()) startScreenCapture(screenPreview);
+            else toast("마이크 권한이 필요해요.");
+            return;
+        }
         if (request != MICROPHONE) return;
         if (microphoneAllowed()) {
             setVoiceEnabled(true);
@@ -294,6 +314,7 @@ public final class LabActivity extends Activity {
 
     private void syncVoice() {
         if (resumed && !showHistory && !configuringRobot && !sendingRobotCommand
+                && !ScreenVoiceService.active
                 && microphoneAllowed() && !feedback.busy()) {
             voice.start();
         } else {
@@ -315,29 +336,81 @@ public final class LabActivity extends Activity {
         voiceStatus.setText(message == null ? status : message);
     }
 
-    private void acceptVoice(String phrase) {
-        int command = VoiceCommand.parse(phrase);
+    private void acceptVoice(VoiceCommand.Match match) {
+        int command = match.command();
+        String phrase = match.phrase();
         if (command == VoiceCommand.WAKE) {
             setVoiceEnabled(true);
             updateVoiceControls("음성 모드 켜짐 · 버튼 색을 말해 주세요");
             return;
         }
-        if (!voiceEnabled) return;
+        if (!voiceEnabled && !match.addressed()) return;
         if (command == VoiceCommand.STOP) {
             setVoiceEnabled(false);
             return;
         }
+        if (command == VoiceCommand.AMBIGUOUS) {
+            updateVoiceControls("명령이 여러 가지로 들렸어요 · 한 가지만 다시 말해 주세요");
+            speakFeedback("한 가지 명령만 다시 말해 주세요.");
+            return;
+        }
         if (command == VoiceCommand.UNKNOWN) {
             updateVoiceControls(TextUtils.isEmpty(phrase) ? "음성을 알아듣지 못했어요"
-                    : "인식 “" + phrase + "” · 색 이름 하나를 말해 주세요");
-            speakFeedback("잘 못 알아들었어요. 버튼 색을 다시 말해 주세요.");
+                    : "인식 “" + phrase + "” · 버튼 색이나 원점 복귀를 말해 주세요");
+            speakFeedback("버튼 색이나 원점 복귀를 다시 말해 주세요.");
             return;
         }
         if (sendingRobotCommand || configuringRobot || !resumed || showHistory) return;
+        if (!voiceEnabled) setVoiceEnabled(true);
+        if (command == VoiceCommand.HOME) {
+            sendRobotCommand(command);
+            return;
+        }
         selectTarget(command);
         resultTitle.setText(TouchBoard.NAMES[command] + " 버튼 선택됨");
         updateVoiceControls("인식 “" + phrase + "”");
         sendRobotCommand(command);
+    }
+
+    private void configureScreenVoice() {
+        if (ScreenVoiceService.active) {
+            stopService(new Intent(this, ScreenVoiceService.class));
+            toast("화면 공유와 음성 감지를 종료했어요.");
+            return;
+        }
+        if (settings.getString("robot_pairing", "").isEmpty()) {
+            toast("로봇 연결에서 맥 연결 코드를 먼저 저장해 주세요.");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("다른 앱 버튼 찾기")
+                .setMessage("전체 화면 공유를 허용하고 누를 앱을 열어 주세요. "
+                        + "그다음 ‘혁아 저장 눌러줘’처럼 화면에 적힌 이름을 말하세요.")
+                .setNeutralButton("취소", null)
+                .setNegativeButton("인식만 확인", (dialog, which) -> startScreenCapture(true))
+                .setPositiveButton("실물 탭", (dialog, which) -> startScreenCapture(false))
+                .show();
+    }
+
+    private void startScreenCapture(boolean preview) {
+        screenPreview = preview;
+        if (!microphoneAllowed()) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, SCREEN_MIC);
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !settings.getBoolean("screen_notification_asked", false)) {
+            settings.edit().putBoolean("screen_notification_asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, SCREEN_NOTIFICATIONS);
+            return;
+        }
+        var manager = getSystemService(android.media.projection.MediaProjectionManager.class);
+        Intent request = android.os.Build.VERSION.SDK_INT >= 34
+                ? manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig
+                        .createConfigForDefaultDisplay())
+                : manager.createScreenCaptureIntent();
+        startActivityForResult(request, SCREEN_CAPTURE);
     }
 
     private void configureRobot() {
@@ -345,12 +418,24 @@ public final class LabActivity extends Activity {
         syncVoice();
         EditText address = new EditText(this);
         address.setSingleLine();
-        address.setHint("192.168.0.10:8765");
+        address.setHint("수동 주소 (선택) · 192.168.0.10:8768");
         address.setText(settings.getString("robot_address", ""));
+        EditText pairing = new EditText(this);
+        pairing.setSingleLine();
+        pairing.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pairing.setHint("맥 연결 코드");
+        pairing.setText(settings.getString("robot_pairing", ""));
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(24), 0, dp(24), 0);
+        fields.addView(pairing);
+        fields.addView(address);
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("노트북 연결")
-                .setMessage("같은 Wi-Fi의 노트북 IP와 포트를 입력하세요. 비워 두면 앱에서 색만 선택합니다.")
-                .setView(address)
+                .setMessage("같은 Wi-Fi에서 맥을 자동으로 찾아요. 처음 한 번 맥 연결 코드를 입력하세요.")
+                .setView(fields)
+                .setNeutralButton("보정 초기화", (ignored, button) -> resetRobotCalibration())
                 .setNegativeButton("취소", null)
                 .setPositiveButton("저장", null)
                 .create();
@@ -367,26 +452,56 @@ public final class LabActivity extends Activity {
                 address.setError("사설 IPv4 주소:포트 형식으로 입력해 주세요");
                 return;
             }
-            settings.edit().putString("robot_address", value).apply();
-            updateVoiceControls(value.isEmpty() ? "로봇 연결 해제" : "로봇 주소 저장됨");
+            String key = pairing.getText().toString().trim().toLowerCase(Locale.ROOT);
+            if (!key.isEmpty() && !key.matches("[0-9a-f]{32}")) {
+                pairing.setError("맥에 표시된 32자리 연결 코드를 입력하세요");
+                return;
+            }
+            settings.edit().putString("robot_address", value).putString("robot_pairing", key).apply();
+            monitorLayoutKey = null;
+            syncMonitorLayout();
+            updateVoiceControls(value.isEmpty() && key.isEmpty() ? "로봇 연결 해제" : "로봇 연결 설정 저장됨");
             dialog.dismiss();
+        });
+    }
+
+    private void resetRobotCalibration() {
+        String pairing = settings.getString("robot_pairing", "");
+        if (pairing.isEmpty()) {
+            toast("먼저 맥 연결 코드를 저장하세요.");
+            return;
+        }
+        String address = settings.getString("robot_address", "");
+        monitorNetwork.execute(() -> {
+            try {
+                robot.resetCalibration(address, pairing);
+                runOnUiThread(() -> toast("터치 보정 기록을 초기화했어요."));
+            } catch (IOException | IllegalArgumentException error) {
+                runOnUiThread(() -> toast("보정 초기화에 실패했어요. 맥 연결을 확인하세요."));
+            }
         });
     }
 
     private void sendRobotCommand(int command) {
         String address = settings.getString("robot_address", "");
-        if (address.isEmpty()) return;
-        String target = TouchBoard.IDS[command];
+        String pairing = settings.getString("robot_pairing", "");
+        if (address.isEmpty() && pairing.isEmpty()) return;
+        boolean homing = command == VoiceCommand.HOME;
+        String label = homing ? "원점 복귀" : TouchBoard.NAMES[command];
+        if (!homing) beginTrial();
+        String requestTrial = trialId;
+        String geometry = pairing.isEmpty() ? null : robotGeometry();
         sendingRobotCommand = true;
-        updateVoiceControls("노트북으로 " + TouchBoard.NAMES[command] + " 명령 전송 중");
+        updateVoiceControls("노트북으로 " + label + " 명령 전송 중");
         syncVoice();
         new Thread(() -> {
             String message;
             try {
-                RobotLink.send(address, target);
-                message = "노트북 응답 받음 · 실제 터치 대기";
+                if (homing) robot.home(address, pairing);
+                else robot.send(address, pairing, TouchBoard.IDS[command], requestTrial, geometry);
+                message = homing ? "원점 복귀 요청 접수" : "노트북 응답 받음 · 실제 터치 대기";
             } catch (IOException | IllegalArgumentException error) {
-                message = "명령 전송 실패 · 주소와 노트북 서버 확인";
+                message = error.getMessage() == null ? "명령 확인 실패 · 맥 상태 확인" : error.getMessage();
             }
             String status = message;
             runOnUiThread(() -> {
@@ -456,6 +571,7 @@ public final class LabActivity extends Activity {
             toast("터치 기록을 저장하지 못했습니다.");
             return;
         }
+        if (x != null && y != null) sendTouchRecord(outcome, detected, x + origin[0], y + origin[1]);
         beginTrial();
         boolean hit = outcome.equals("hit");
         if (x == null) board.clearMarker(); else board.mark(x, y, hit);
@@ -480,6 +596,69 @@ public final class LabActivity extends Activity {
                 break;
             default:
                 break;
+        }
+    }
+
+    private void sendTouchRecord(String outcome, int detected, float screenX, float screenY) {
+        String address = settings.getString("robot_address", "");
+        String pairing = settings.getString("robot_pairing", "");
+        if (address.isEmpty() && pairing.isEmpty()) return;
+        JSONObject report = new JSONObject();
+        try {
+            report.put("trial_id", trialId);
+            report.put("target", TouchBoard.IDS[expected]);
+            report.put("detected", detected < 0 ? JSONObject.NULL : TouchBoard.IDS[detected]);
+            report.put("result", outcome);
+            report.put("x_px", screenX);
+            report.put("y_px", screenY);
+            report.put("layout", board.geometry(0));
+            android.graphics.Rect display = getWindowManager().getMaximumWindowMetrics().getBounds();
+            if (display.width() <= display.height()) {
+                report.put("display_size", new org.json.JSONArray()
+                        .put(display.width()).put(display.height()));
+            }
+        } catch (JSONException error) {
+            android.util.Log.w("TapPin", "Invalid touch record", error);
+            return;
+        }
+        monitorNetwork.execute(() -> {
+            try {
+                robot.reportTouch(address, pairing, report);
+            } catch (IOException | IllegalArgumentException error) {
+                android.util.Log.w("TapPin", "Could not report touch to Mac", error);
+            }
+        });
+    }
+
+    private void syncMonitorLayout() {
+        if (!resumed || showHistory || board == null || !board.ready() || monitorNetwork.isShutdown()) return;
+        String address = settings.getString("robot_address", "");
+        String pairing = settings.getString("robot_pairing", "");
+        if (address.isEmpty() && pairing.isEmpty()) return;
+        String geometry = robotGeometry();
+        if (geometry == null) return;
+        String key = address + pairing + geometry;
+        if (key.equals(monitorLayoutKey)) return;
+        monitorLayoutKey = key;
+        monitorNetwork.execute(() -> {
+            try {
+                robot.reportLayout(address, pairing, geometry);
+            } catch (IOException | IllegalArgumentException error) {
+                android.util.Log.w("TapPin", "Could not sync board layout to Mac", error);
+                runOnUiThread(() -> {
+                    if (key.equals(monitorLayoutKey)) monitorLayoutKey = null;
+                });
+            }
+        });
+    }
+
+    private String robotGeometry() {
+        if (board == null || !board.ready()) return null;
+        try {
+            return board.geometry(0).toString();
+        } catch (JSONException error) {
+            android.util.Log.w("TapPin", "Could not read board layout", error);
+            return null;
         }
     }
 
@@ -566,6 +745,18 @@ public final class LabActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == SCREEN_CAPTURE) {
+            if (result == RESULT_OK && data != null) {
+                voice.stop();
+                android.graphics.Rect size = getWindowManager().getMaximumWindowMetrics().getBounds();
+                startForegroundService(new Intent(this, ScreenVoiceService.class)
+                        .putExtra("consent", data)
+                        .putExtra("width", size.width()).putExtra("height", size.height())
+                        .putExtra("preview", screenPreview));
+                toast("혁아, 버튼 이름 눌러줘. 이제 대상 앱을 열어 주세요.");
+            }
+            return;
+        }
         if (result != RESULT_OK || data == null) return;
         if (request == EXPORT && data.getData() != null) {
             try (OutputStream stream = getContentResolver().openOutputStream(data.getData(), "wt")) {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">터치 로봇 실험실</string>
+    <string name="app_name">혁</string>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#10141B</item>
         <item name="android:colorAccent">#B6E7FF</item>

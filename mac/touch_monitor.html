@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>혁 터치 모니터</title>
+<style>
+:root{font-family:system-ui,"Apple SD Gothic Neo",sans-serif;color:#19262c;background:#f4f3ed;font-synthesis:none}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:1100px;margin:auto;padding:48px clamp(18px,5vw,64px) 40px}
+header{display:flex;justify-content:space-between;align-items:end;gap:18px;border-bottom:1px solid #dcded4;padding-bottom:18px;margin-bottom:24px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.8rem,4vw,2.65rem);letter-spacing:-.055em;line-height:1.15}
+h2{font-size:1.04rem;letter-spacing:-.025em}
+.dashboard{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(250px,0.85fr);gap:24px;align-items:start}
+.card{border:1px solid #dedfd7;border-radius:18px;background:#fbfaf6;min-width:0}
+.board-card{padding:16px}
+.board{margin:0 auto;background-color:#151c27;background-image:linear-gradient(#253141 1px,transparent 1px),linear-gradient(90deg,#253141 1px,transparent 1px);background-size:5% 5%;width:100%;max-width:540px;aspect-ratio:5/6;position:relative;border:1px solid #344356;border-radius:14px;overflow:hidden;color:#e0ebfb;isolation:isolate}
+.tile{position:absolute;border-radius:11px;display:grid;place-items:center;font-size:clamp(.75rem,2vw,1.1rem);font-weight:750;color:#10141b}
+.fiducial{position:absolute;transform:translate(-50%,-50%);font:13px ui-monospace,monospace;color:#a4b8ce;white-space:nowrap}
+.point{position:absolute;z-index:2;transform:translate(-50%,-50%);width:20px;height:20px;border:2px solid currentColor;border-radius:100%;color:#bfffe1;box-shadow:0 0 0 2px #0a0d12;background:#bfffe14d;pointer-events:none}
+.point::after{content:"";display:block;position:absolute;inset:6px;background:currentColor;border-radius:50%}
+.point[data-result]:not([data-result="hit"]){color:#ffd292;background:#ffd2923d}
+.empty{display:grid;position:absolute;inset:0;place-content:center;text-align:center;padding:22px;background:#151c2799;line-height:1.55}
+.empty p{max-width:234px;color:#becada;font-size:.84rem}
+.board-note{font-size:.76rem;color:#536461;margin-top:12px;text-align:center;line-height:1.45}
+.detail{display:grid;gap:16px}
+.card-head{padding:17px 18px 12px;border-bottom:1px solid #e5e5de}
+.latest{padding:16px 18px;display:grid;gap:8px}
+.latest strong{font-size:1.3rem;letter-spacing:-.03em}
+.muted{color:#536461;font-size:.84rem;line-height:1.55}
+.mono{font-family:ui-monospace,monospace;font-size:.79rem}
+.list{display:grid;max-height:360px;overflow:auto;padding:4px 8px 8px}
+.record{display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;padding:10px;margin:2px;cursor:pointer;font:inherit}
+.record:hover,.record[aria-pressed="true"]{background:#e8efe8;border-color:#d8e3d9}
+.record span:first-child{display:grid;gap:3px}
+.record small{color:#536461;font-size:.72rem;white-space:nowrap}
+.dot{display:inline-block;width:8px;height:8px;border:1px solid #172a2a50;border-radius:50%;margin-right:7px}
+.blank{padding:12px}
+@media(max-width:700px){main{padding-top:26px}.dashboard{grid-template-columns:1fr;gap:14px}.board{max-width:440px}.detail{gap:12px}}
+ .twin{margin:0 0 26px}
+.twin header{align-items:center;padding:18px;margin:0}
+.twin-label{font-weight:750}
+.twin-grid{display:grid;grid-template-columns:1.22fr .78fr;gap:16px;padding:16px}
+.twin-tile{margin:0;min-width:0;background:#f0f1e9;border:1px solid #dfe2d7;border-radius:12px;overflow:hidden}
+.twin-tile figcaption{padding:10px 12px;font-size:.79rem;color:#40544b}
+.twin canvas{width:100%;display:block;aspect-ratio:1.55;background:#eef0e8}
+.screen-wrap{--frame-height:280px;height:var(--frame-height);display:grid;place-items:center;background:#172420;overflow:hidden}
+.screen-frame{position:relative;height:100%;width:calc(var(--frame-height)*var(--frame-ratio));max-width:100%}
+.screen-frame img{width:100%;height:100%;object-fit:contain;display:block}
+.screen-empty{color:#c8d5ca;padding:18px;text-align:center;font-size:.85rem}
+.legend{display:flex;gap:12px;flex-wrap:wrap}
+.legend i{width:8px;height:8px;border-radius:100%;display:inline-block;margin-right:4px;background:#ffcb62}
+.legend i.actual{background:#4ae0a3;border:1px solid #398969}
+.legend i.command{background:#75bdff;border:1px solid #386e9c}
+.target-point{color:#ffe08d!important;background:#ffdc5e32!important}
+.command-point{color:#87c8ff!important;background:#87c8ff30!important;width:15px;height:15px}
+.twin-state{color:#456057;font-size:.78rem;line-height:1.5}
+.twin-note{padding:0 17px 16px}
+[hidden]{display:none!important}
+@media(max-width:700px){.twin-grid{grid-template-columns:1fr}.twin header{align-items:start}.screen-wrap{--frame-height:240px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>혁 터치 모니터</h1></header>
+<section class="card twin" aria-labelledby="twin-title">
+  <header>
+    <div><h2 id="twin-title">디지털 트윈</h2><p id="twin-label" class="twin-label">명령 대기</p></div>
+    <p id="twin-state" class="twin-state" aria-live="polite"></p>
+  </header>
+  <div class="twin-grid">
+    <figure class="twin-tile">
+      <figcaption>예상 이동 경로 · 기계 좌표(mm)</figcaption>
+      <canvas id="path" width="656" height="426" aria-label="예상 이동 및 복귀 경로"></canvas>
+      <figcaption id="route-note"></figcaption>
+    </figure>
+    <figure class="twin-tile">
+      <figcaption>명령을 받은 화면</figcaption>
+      <div class="screen-wrap">
+        <p id="screen-empty" class="screen-empty">다른 앱 화면 명령이 오면 캡처를 표시합니다.</p>
+        <div id="screen-frame" class="screen-frame" hidden><img id="snapshot" alt="명령을 받았을 때 공유한 안드로이드 화면"></div>
+      </div>
+      <figcaption class="legend"><span><i></i>목표</span><span><i class="command"></i>보정 후 목표</span><span><i class="actual"></i>실제 터치</span></figcaption>
+    </figure>
+  </div>
+  <p id="twin-note" class="muted twin-note"></p>
+  <details id="command-history" class="twin-note" hidden>
+    <summary>최근 로봇 명령</summary>
+    <div id="command-list" class="list"></div>
+  </details>
+</section>
+<section id="dashboard" class="dashboard">
+  <div class="card board-card">
+    <div id="board" class="board" role="img" aria-label="혁 버튼 영역과 터치 위치"></div>
+    <p class="board-note" id="board-note">터치가 감지되면 해당 위치를 원으로 표시합니다.</p>
+  </div>
+  <aside class="detail">
+    <section class="card">
+      <div class="card-head"><h2>선택한 터치</h2></div>
+      <div class="latest" id="latest" aria-live="polite"></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>최근 기록</h2></div>
+      <div class="list" id="records"></div>
+    </section>
+  </aside>
+</section>
+</main>
+<script>
+const colors={blue:["파랑","#9fd0ff"],green:["초록","#88ecbd"],red:["빨강","#ffa5a0"]};
+const results={hit:"성공",wrong:"다른 버튼",outside:"버튼 밖",gesture:"제스처"};
+const board=document.querySelector("#board");
+const records=document.querySelector("#records");
+const latest=document.querySelector("#latest");
+const timeFormat=new Intl.DateTimeFormat("ko-KR",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
+let view={layout:null,records:[],twin:null}, choice=null, lastResponse="", displayedFrame="";
+const canvas=document.querySelector("#path");
+const ctx=canvas.getContext("2d");
+const phases={preview:"인식 확인",planned:"이동 계획 실행 중",pen_cycle_complete:"펜 왕복 완료",home_complete:"원점 복귀 완료",rejected:"명령 보류",failed:"로봇 정지"};
+const pad=36;
+
+function drawRoute(clock){
+  const route=view.twin?.job?.route, job=view.twin?.job;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.font="16px system-ui";
+  if(!route){
+    ctx.fillStyle="#536461";ctx.textAlign="center";
+    ctx.fillText("보정된 이동 경로가 들어오면 여기에 표시합니다.",canvas.width/2,canvas.height/2);
+  }else{
+    const all=[...route.outbound,...route.return,...route.box_mm,route.home_mm];
+    const min=[0,1].map(axis=>Math.min(...all.map(point=>point[axis]))-10);
+    const max=[0,1].map(axis=>Math.max(...all.map(point=>point[axis]))+10);
+    const map=point=>[pad+(point[0]-min[0])/(max[0]-min[0])*(canvas.width-2*pad),
+        canvas.height-pad-(point[1]-min[1])/(max[1]-min[1])*(canvas.height-2*pad)];
+    const a=map(route.box_mm[0]), b=map(route.box_mm[1]);
+    const x=Math.min(a[0],b[0]),y=Math.min(a[1],b[1]), w=Math.abs(a[0]-b[0]),h=Math.abs(a[1]-b[1]);
+    ctx.fillStyle="#dce7da";ctx.fillRect(x,y,w,h);
+    ctx.strokeStyle="#b7c7b6";ctx.lineWidth=1;
+    for(let col=1;col<5;col++){ctx.beginPath();ctx.moveTo(x+w*col/5,y);ctx.lineTo(x+w*col/5,y+h);ctx.stroke();}
+    for(let row=1;row<5;row++){ctx.beginPath();ctx.moveTo(x,y+h*row/5);ctx.lineTo(x+w,y+h*row/5);ctx.stroke();}
+    function line(points,color,dashes){
+      if(points.length<2) return;
+      ctx.lineWidth=4;ctx.lineJoin="round";ctx.strokeStyle=color;ctx.setLineDash(dashes);
+      ctx.beginPath();ctx.moveTo(...map(points[0]));
+      for(const point of points.slice(1)) ctx.lineTo(...map(point));
+      ctx.stroke();ctx.setLineDash([]);
+    }
+    line(route.outbound,"#17634d",[]);line(route.return,"#48798e",[7,7]);
+    function dot(point,color){
+      ctx.fillStyle=color;ctx.beginPath();ctx.arc(...map(point),6,0,Math.PI*2);ctx.fill();
+    }
+    dot(route.home_mm,"#829887");dot(route.aim_mm,"#d08016");
+    let head=job.reported_mm;
+    if(!head&&job.phase==="planned"){
+      const track=[...route.outbound,...route.return.slice(1)];
+      const elapsed=Math.max(0,clock-Date.parse(job.started))/1000;
+      let remaining=elapsed*12;
+      head=track[0];
+      for(let i=1;i<track.length;i++){
+        const [px,py]=track[i-1], [qx,qy]=track[i];
+        const length=Math.hypot(qx-px,qy-py);
+        if(remaining<=length && length>0){head=[px+(qx-px)*remaining/length,py+(qy-py)*remaining/length];break;}
+        remaining-=length;head=track[i];
+      }
+    }
+    if(head) dot(head,job.reported_mm?"#151e20":"#589e77");
+  }
+}
+setInterval(()=>drawRoute(Date.now()),100);
+
+function renderTwin(){
+  const commandList=document.querySelector("#command-list");
+  const commands=view.commands??[];
+  document.querySelector("#command-history").hidden=!commands.length;
+  commandList.replaceChildren();
+  for(const command of commands){
+    const row=element("div","record");
+    const date=timeFormat.format(new Date(command.started));
+    row.append(element("span","",command.label+" · "+(phases[command.phase]??command.phase)),
+               element("small","mono",date));
+    commandList.append(row);
+  }
+  const report=view.twin, job=report?.job;
+  document.querySelector("#twin-label").textContent=job?.label ?? "명령 대기";
+  document.querySelector("#twin-state").textContent=job ? phases[job.phase]??job.phase
+      : report?.state==="recovery_required" ? "화면 인식 전용 · 로봇 점검 대기" : "";
+  const route=job?.route;
+  document.querySelector("#route-note").textContent=route
+      ? "목표 ("+route.aim_mm.map(px).join(", ")+") · 실선 이동 · 점선 복귀"
+        + (job.reported_mm ? " · 컨트롤러 보고 ("+job.reported_mm.map(px).join(", ")+")" : "")
+      : "녹색 움직임 표시는 경로 시뮬레이션입니다.";
+  const note=[];
+  if(job?.actual_px) note.push("실제 터치 ("+job.actual_px.map(px).join(", ")+") px");
+  else if(job?.observation==="unobserved") note.push("펜은 왕복했지만 화면 접점은 측정되지 않았습니다.");
+  if(job?.correction_mm) note.push("이번 보정 ("+job.correction_mm.map(px).join(", ")+") mm");
+  if(job?.error || job?.calibration) note.push(job.error??job.calibration);
+  if(report?.samples) note.push("보정 샘플 "+Object.entries(report.samples).map(([c,n])=>name(c)+" "+n+"/3").join(" · "));
+  if(report?.usb_touch_ready) note.push("USB 실제 터치 측정 준비");
+  document.querySelector("#twin-note").textContent=note.join("　");
+  const frame=document.querySelector("#screen-frame"), empty=document.querySelector("#screen-empty");
+  const id=job?.frame_id??"";
+  empty.hidden=Boolean(id);frame.hidden=!id;
+  empty.textContent=job?.source==="lab"
+      ? "실험 화면의 접점은 아래 터치 기록에 표시됩니다."
+      : "다른 앱 화면 명령이 오면 캡처를 표시합니다.";
+  if(id && id!==displayedFrame){
+    displayedFrame=id;
+    const [width,height]=job.display_size;
+    frame.style.setProperty("--frame-ratio",String(width/height));
+    document.querySelector("#snapshot").src="/snapshot/"+id;
+  }else if(!id){
+    displayedFrame="";
+    document.querySelector("#snapshot").removeAttribute("src");
+  }
+  frame.querySelectorAll(".point").forEach(point=>point.remove());
+  if(id){
+    const [width,height]=job.display_size;
+    for(const [value,cls] of [[job.target_px,"target-point"],[job.command_px,"command-point"],[job.actual_px,""]]){
+      if(!value || cls==="command-point" && JSON.stringify(value)===JSON.stringify(job.target_px)) continue;
+      const marker=element("span","point "+cls);
+      place(marker,...value,width,height);frame.append(marker);
+    }
+  }
+  drawRoute(Date.now());
+}
+function element(tag, className, value){
+  const node=document.createElement(tag);
+  if(className) node.className=className;
+  if(value!==undefined) node.textContent=value;
+  return node;
+}
+function name(color){return colors[color]?.[0]??"해당 없음"}
+function key(touch){return touch.time+":"+touch.trial_id}
+function px(value){return Number(value).toFixed(1)}
+function place(node,x,y,width,height){
+  node.style.left=x/width*100+"%";
+  node.style.top=y/height*100+"%";
+}
+function drawBoard(layout,touch){
+  board.replaceChildren();
+  if(!layout){
+    const empty=element("div","empty");
+    empty.append(element("h2","","혁 연결 대기"),element("p","","휴대폰에서 혁 실험 화면을 열면 버튼 배치가 자동으로 표시됩니다."));
+    board.append(empty);
+    return;
+  }
+  const {width,height,origin,targets,fiducials}=layout;
+  board.style.aspectRatio=width+"/"+height;
+  for(const button of targets){
+    const tile=element("div","tile",name(button.id));
+    place(tile,button.left,button.top,width,height);
+    tile.style.width=(button.right-button.left)/width*100+"%";
+    tile.style.height=(button.bottom-button.top)/height*100+"%";
+    tile.style.backgroundColor=colors[button.id][1];
+    board.append(tile);
+  }
+  for(const anchor of fiducials){
+    const mark=element("span","fiducial","+ "+anchor.id);
+    place(mark,anchor.x,anchor.y,width,height);
+    board.append(mark);
+  }
+  if(touch){
+    const x=touch.x_px-origin.x, y=touch.y_px-origin.y;
+    if(x>=0&&x<=width&&y>=0&&y<=height){
+      const dot=element("span","point");
+      dot.dataset.result=touch.result;
+      place(dot,x,y,width,height);
+      board.append(dot);
+    }
+  }
+}
+function render(){
+  renderTwin();
+  const {layout,records:items}=view;
+  const selected=items.find(touch=>key(touch)===choice);
+  const chosen=selected??items[0];
+  const shownLayout=selected?.layout??layout;
+  const sameLayout=chosen?.layout&&JSON.stringify(chosen.layout)===JSON.stringify(shownLayout);
+  drawBoard(shownLayout,sameLayout?chosen:null);
+  const job=view.twin?.job;
+  if(shownLayout && !selected && job?.source==="lab" && job.target_px){
+    const marker=element("span","point target-point");
+    place(marker,job.target_px[0]-shownLayout.origin.x,job.target_px[1]-shownLayout.origin.y,
+          shownLayout.width,shownLayout.height);
+    board.append(marker);
+  }
+  document.querySelector("#board-note").textContent=shownLayout
+    ? selected?.layout ? "기록 당시의 휴대폰 배치" : sameLayout ? "현재 휴대폰 배치" : "현재 휴대폰 배치 · 새 터치 대기"
+    : "혁 앱이 연결되면 화면 배치를 받아옵니다.";
+  latest.replaceChildren();
+  records.replaceChildren();
+  if(!chosen){
+    latest.append(element("p","muted","아직 휴대폰에서 받은 터치가 없어요."));
+    return;
+  }
+  latest.append(element("strong","",(results[chosen.result]??chosen.result)+" · "+name(chosen.detected)),
+    element("p","muted","목표 "+name(chosen.target)),
+    element("p","mono","화면 ("+px(chosen.x_px)+", "+px(chosen.y_px)+") px"));
+  for(const item of items){
+    const selected=item===chosen;
+    const button=element("button","record");
+    button.type="button";
+    button.setAttribute("aria-pressed",String(selected));
+    const wording=element("span","");
+    const label=element("strong","");
+    const dot=element("i","dot");
+    dot.style.background=colors[item.detected]?.[1]??"#b7c1be";
+    label.append(dot,document.createTextNode(name(item.detected)));
+    wording.append(label,element("small","",results[item.result]??item.result));
+    button.append(wording,element("small","mono",timeFormat.format(new Date(item.time))));
+    button.addEventListener("click",()=>{choice=choice===key(item)?null:key(item);render()});
+    records.append(button);
+  }
+}
+async function refresh(){
+  try{
+    const response=await fetch("/data",{cache:"no-store"});
+    if(!response.ok) throw Error();
+    const text=await response.text();
+    if(text!==lastResponse){
+      lastResponse=text;
+      view=JSON.parse(text);
+      render();
+    }
+  }catch{
+    lastResponse="";
+    document.querySelector("#board-note").textContent="맥 터치 모니터 서버에 다시 연결하는 중";
+  }
+}
+render();
+refresh();
+setInterval(refresh,1000);
+</script>
+</body>
+</html>

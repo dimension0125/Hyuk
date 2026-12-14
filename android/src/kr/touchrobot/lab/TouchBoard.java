@@ -30,6 +30,7 @@ final class TouchBoard extends FrameLayout {
     private final TextView[] tiles = new TextView[IDS.length];
     private final float touchSlop;
     private final TapListener listener;
+    private final Runnable layoutChanged;
     private int layoutIndex;
     private boolean tracking;
     private boolean moved;
@@ -40,11 +41,12 @@ final class TouchBoard extends FrameLayout {
     private float markerY;
     private int markerColor;
 
-    TouchBoard(Context context, int layoutIndex, TapListener listener) {
+    TouchBoard(Context context, int layoutIndex, TapListener listener, Runnable layoutChanged) {
         super(context);
         density = getResources().getDisplayMetrics().density;
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         this.listener = listener;
+        this.layoutChanged = layoutChanged;
         this.layoutIndex = layoutIndex;
         setWillNotDraw(false);
         setClipToOutline(true);
@@ -102,6 +104,7 @@ final class TouchBoard extends FrameLayout {
             int y = Math.round(height * (0.23f + slot * 0.27f) - tileHeight / 2f);
             tile.layout(x, y, x + tileWidth, y + tileHeight);
         }
+        post(layoutChanged);
     }
 
     private float fiducialInset() {

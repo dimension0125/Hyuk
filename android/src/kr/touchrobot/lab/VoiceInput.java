@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.RecognitionListener;
@@ -11,21 +12,27 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 
 import java.util.ArrayList;
+import java.util.List;
 
 final class VoiceInput {
     interface Callbacks {
         void ready();
-        void heard(String phrase);
+        void heard(VoiceCommand.Match match);
         void failed(String message);
     }
 
+    interface Transcript {
+        void heard(String text);
+    }
+
+    private final Transcript transcript;
     private final Context context;
     private final Callbacks callbacks;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
     private final Runnable startNext = this::listen;
     private final Runnable timeout = () -> retry("음성 인식 응답을 기다리는 중");
     private SpeechRecognizer recognizer;
@@ -35,8 +42,19 @@ final class VoiceInput {
     private int errors;
 
     VoiceInput(Context context, Callbacks callbacks) {
+        this(context, callbacks, null);
+    }
+
+    VoiceInput(Context context, Callbacks callbacks, Transcript transcript) {
         this.context = context;
+        this.transcript = transcript;
         this.callbacks = callbacks;
+        if (Build.VERSION.SDK_INT >= 33) {
+            request.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,
+                    new ArrayList<>(List.of("파란 버튼 눌러 줘", "빨간 버튼 눌러 줘",
+                            "초록색 버튼 눌러 줘", "원점 복귀시켜 줘", "처음 위치로 돌아가 줘",
+                            "혁아", "탭핀아", "마이크 꺼 줘")));
+        }
     }
 
     void start() {
@@ -121,9 +139,14 @@ final class VoiceInput {
             errors = 0;
             ArrayList<String> phrases = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             if (phrases != null && !phrases.isEmpty()) {
-                callbacks.heard(phrases.get(0));
+                if (transcript == null) {
+                    callbacks.heard(VoiceCommand.choose(phrases,
+                            results.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)));
+                } else {
+                    transcript.heard(phrases.get(0));
+                }
             } else if (speechStarted) {
-                callbacks.heard(null);
+                callbacks.heard(VoiceCommand.choose(null, null));
             }
             next(300);
         }
@@ -132,7 +155,7 @@ final class VoiceInput {
             if (session != this || !running) return;
             switch (error) {
                 case SpeechRecognizer.ERROR_NO_MATCH:
-                    if (speechStarted) callbacks.heard(null);
+                    if (speechStarted) callbacks.heard(VoiceCommand.choose(null, null));
                     errors = 0;
                     next(600);
                     break;

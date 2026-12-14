@@ -36,10 +36,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
-    def payload(self):
+    def payload(self, max_length=1024):
         self.connection.settimeout(3)
         length = int(self.headers.get("Content-Length", "0"))
-        if not 1 <= length <= 1024:
+        if not 1 <= length <= max_length:
             raise ValueError
         payload = json.loads(self.rfile.read(length))
         if not isinstance(payload, dict):
@@ -119,14 +119,17 @@ if __name__ == "__main__":
                         help="Test homing with one switch already pressed; requires matching UNO firmware")
     parser.add_argument("--positioning-trial", action="store_true",
                         help="Enable guarded local jogs with the matching UNO firmware")
+    parser.add_argument("--continuous-trial", action="store_true",
+                        help="Enable axis-by-axis homing and continuous jogs with V8 firmware")
     args = parser.parse_args()
-    if args.uno or args.pen or args.held_y_home or args.positioning_trial:
+    if args.uno or args.pen or args.held_y_home or args.positioning_trial or args.continuous_trial:
         if not (args.uno and args.pen and args.live_client):
             parser.error("--uno, --pen and --live-client are required together")
         from .hardware import Robot
 
         Handler.robot = Robot(args.uno, args.pen, held_y_home=args.held_y_home,
-                              positioning_trial=args.positioning_trial)
+                              positioning_trial=args.positioning_trial,
+                              continuous_trial=args.continuous_trial)
         Handler.live_origin = f"http://{args.host}:{args.port}"
         Handler.live_client = args.live_client
         admin = ThreadingHTTPServer(("127.0.0.1", 8766), Admin)

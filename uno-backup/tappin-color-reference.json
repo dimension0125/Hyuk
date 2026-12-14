@@ -1,0 +1,33 @@
+{
+  "units": "mm",
+  "machine_home": [
+    -200.0,
+    -200.0
+  ],
+  "firmware": "COREXY-HOME-V9",
+  "home_release_mm": [4, 5.6],
+  "targets": {
+    "blue": [
+      -96.0,
+      -132.4
+    ],
+    "red": [
+      -142.0,
+      -125.4
+    ],
+    "green": [
+      -117.0,
+      -111.4
+    ]
+  },
+  "touch_verified_by_user": {
+    "blue": true,
+    "red": true,
+    "green": true
+  },
+  "tap_profiles": {
+    "blue": [1570, 700],
+    "red": [1570, 700],
+    "green": [1570, 700]
+  }
+}

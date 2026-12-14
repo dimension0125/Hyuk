@@ -1,11 +1,17 @@
-# Hyuk · CoreXY 터치 로봇
+# 혁 · CoreXY 터치 로봇
 
-Android 앱에서 색상 음성 명령을 받아 노트북의 모의 제어 서버에 전달합니다.
+안드로이드에서 “혁아, 파란 버튼 눌러 줘”라고 말하면 맥을 거쳐 CoreXY 로봇이 휴대폰 화면을 누른다. 맥의 터치 모니터에서 목표와 실제 입력을 비교할 수 있다.
 
-- [Android 앱 빌드 및 연결 방법](android/README.md)
-- 노트북 서버 실행: `python3 server.py --host 0.0.0.0`
-- 모의 실행: `python3 demo.py --command "빨간색 버튼 눌러 줘"`
+- [새 맥과 Codex 인계 문서](HANDOFF.md)
+- [안드로이드 앱 설치 및 빌드](android/README.md) · [혁 1.7.1 APK](android/build/touch-robot-lab.apk)
+- [UNO 펌웨어](firmware/uno-contact-homing/README.md) · [최종 보강 부품 STL](hardware/print/README.md)
 
-현재 서버는 모의 구동용입니다. 실물 구동 및 좌표 보정은 추가 작업입니다.
+장비 없이 시작하려면 저장소 루트에서 실행한다.
 
-- [팀원 맥 인계 및 아이폰 웹 실행 방법](HANDOFF.md)
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m mac.start_tappin --connection-only
+```
+
+맥에서 [터치 모니터](http://127.0.0.1:8770/)를 연다. 샘플 명령을 터미널에서 모의 실행할 때는 `python3 demo.py --command "빨간색 버튼 눌러 줘"`를 사용한다.

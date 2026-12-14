@@ -118,6 +118,17 @@ def pen_command(pen, command):
     time.sleep(0.4)
 
 
+def pen_tap_at(pen, pulse, hold_ms):
+    command = f"JOG {pulse}"
+    started = time.monotonic()
+    try:
+        pen.send(command + "\n")
+        pen.read_until(lambda line: line == f"OK {command}", 0.25)
+        time.sleep(max(0, hold_ms / 1000 - (time.monotonic() - started)))
+    finally:
+        pen_command(pen, "UP")
+
+
 def run_job(grbl, pen, steps):
     if not pen_status(pen).endswith("| READY"):
         raise ControllerError("Calibrate the ESP32 with JOG, SAVE UP and SAVE DOWN first")

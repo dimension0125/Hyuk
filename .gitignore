@@ -5,3 +5,9 @@ build/
 *.keystore
 *.jks
 .DS_Store
+
+/.venv/
+/uno-backup/tappin-runtime/
+/uno-backup/tappin-screen-layout.json
+/uno-backup/tappin-touch-log.jsonl
+/uno-backup/v*-before-v*.json
